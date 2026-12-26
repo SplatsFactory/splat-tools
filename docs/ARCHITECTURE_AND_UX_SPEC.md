@@ -11,7 +11,7 @@
 | Property | Owner / Repo | Role |
 | --- | --- | --- |
 | **`monroes.space`** | `StoneHub/monroe.space` | Pure, fast 3D Gaussian splat gallery (zero workbench UI). Links to Tools & Native App. |
-| **`tools.monroes.space`** | `StoneHub/splat-tools` *(this repo)* | Local-first browser utilities: `/merge` (Align & Merge v2), `/flight` (Flight Studio), `/inspect` (Inspector & Converter). |
+| **`tools.monroes.space`** | `SplatsFactory/splat-tools` *(this repo)* | Local-first browser utilities: `/merge` (Align & Merge v2), `/flight` (Flight Studio), `/inspect` (Inspector & Converter). |
 | **`splatsviewer.com`** | `benwilliams0540/Splats` | Native Apple apps (**Splats Viewer** + **Splats Lab**) for 10M+ splats, COLMAP, Brush training, Metal rendering. |
 | **`merge.monroes.space`** | Redirect → `tools.monroes.space/merge` | Legacy v1 URL preserved via HTTP 301 redirect once v2 launches. `splat-align-workbench` remains frozen as v1 archive. |
 
@@ -227,4 +227,4 @@ Implemented either as Cloudflare Bulk/Single Redirect Rules on the `monroes.spac
 1. Deploy `splat-tools` to `tools.monroes.space` first; verify `/`, `/merge`, `/flight`, `/inspect` and bundle budgets in a real browser.
 2. Add the Cloudflare Redirect Rule for `merge.monroes.space/*` → `tools.monroes.space/merge`.
 3. Add a subtle `Tools` nav link on `monroes.space` pointing to `https://tools.monroes.space`.
-4. Archive `StoneHub/splat-align-workbench` with a README pointer to `tools.monroes.space/merge`.
+4. Archive `SplatsFactory/splat-align-workbench` with a README pointer to `tools.monroes.space/merge`.
