@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { faceAt, insideOutline } from '@splat-tools/io';
 import { volumeAtLevel } from './bedMap';
 import { DAM_CREST, DAM_LAKE } from './damScene';
-import { buildShoreBed, crestAt, faceRadius, footAt, insideShore } from './shoreBed';
+import { buildShoreBed, crestAt, faceRadius, footAt, waterRegion } from './shoreBed';
 
 const bed = buildShoreBed(DAM_LAKE, 256);
 const cell = (x: number, z: number) => Math.floor((z - bed.z0) / bed.dx) * bed.nx + Math.floor((x - bed.x0) / bed.dx);
@@ -10,8 +11,8 @@ describe('lake behind a dam', () => {
   it('is deep in the middle and dry on the banks', () => {
     expect(bed.bed[cell(0, -5)]).toBeCloseTo(DAM_LAKE.floorY, 5);
     expect(bed.bed[cell(4.9, -0.2)]).toBeGreaterThan(10);
-    expect(insideShore(DAM_LAKE.shore, 0, -5)).toBe(true);
-    expect(insideShore(DAM_LAKE.shore, 0, 5)).toBe(false);
+    expect(insideOutline(DAM_LAKE.shore, 0, -5)).toBe(true);
+    expect(insideOutline(DAM_LAKE.shore, 0, 5)).toBe(false);
   });
 
   it('closes the lake with the crest: every way down starts at the lip', () => {
@@ -35,5 +36,41 @@ describe('lake behind a dam', () => {
   it('counts no water below the dam as lake', () => {
     const open = { ...bed, sink: undefined };
     expect(volumeAtLevel(bed, 0)).toBeLessThan(volumeAtLevel(open, 0));
+  });
+
+  it('knows how far past the lip each spot is', () => {
+    expect(bed.past![cell(0, -4)]).toBeCloseTo(-(4 - DAM_CREST.radius), 1);
+    expect(bed.past![cell(0, -2)]).toBeCloseTo(DAM_CREST.radius - 2, 1);
+  });
+
+  it('carries the wall measured by hand over unchanged', () => {
+    const { edge, wall } = DAM_LAKE.spill!;
+    expect(edge.length).toBeCloseTo((94.5 * Math.PI * DAM_CREST.radius) / 180, 2);
+    const k = 200;
+    const degrees = DAM_CREST.from + ((k + 0.5) / wall.columns) * (DAM_CREST.to - DAM_CREST.from);
+    expect(wall.lip[k * 3 + 1]).toBeCloseTo(crestAt(DAM_CREST, degrees), 5);
+    expect(wall.foot[k]).toBeCloseTo(footAt(DAM_CREST, degrees), 5);
+    expect(faceAt(wall, k, 1.5)).toBeCloseTo(1.5 * DAM_CREST.batter, 4);
+  });
+});
+
+describe('waterRegion', () => {
+  it('takes a small pond whole and caps a big lake', () => {
+    const pond: [number, number][] = [[0, 0], [2, 0], [2, 1], [0, 1]];
+    const all = waterRegion(pond, null, 10);
+    expect(all.minX).toBeLessThan(0);
+    expect(all.maxZ).toBeGreaterThan(1);
+    const some = waterRegion([[0, 0], [40, 0], [40, 1], [0, 1]], null, 10);
+    expect(some.maxX - some.minX).toBeCloseTo(10);
+  });
+
+  it('stays at the falls and grows toward the lake', () => {
+    const { minX, maxX, minZ, maxZ } = waterRegion(DAM_LAKE.shore, DAM_LAKE.spill!, 9.9);
+    expect(maxX - minX).toBeLessThan(10);
+    expect(maxZ - minZ).toBeGreaterThan(9);
+    expect(minZ).toBeLessThan(-7);
+    expect(maxZ).toBeGreaterThan(-1);
+    expect(minX).toBeLessThan(-3);
+    expect(maxX).toBeGreaterThan(3);
   });
 });

@@ -26,6 +26,7 @@ import {
   vec4
 } from 'three/tsl';
 import type { SplatShading } from '../../splat/WebGPUSplatMesh';
+import type { BedMap } from './bedMap';
 import type { WaterSim } from './WaterSim';
 
 /** Which part of the scene a render pass draws. */
@@ -45,6 +46,19 @@ type Vec4Node = Node<'vec4'>;
 
 /** Share of a surface's scanned color that came from direct sun, so shade never goes to black. */
 const SUN_SHARE = 0.62;
+
+function pastMap(bed?: BedMap): THREE.DataTexture {
+  const from = bed?.past;
+  const [w, h] = from ? [bed.nx, bed.nz] : [1, 1];
+  // Half floats, because not every device can blend between full ones.
+  const data = new Uint16Array(w * h);
+  for (let i = 0; i < data.length; i++) data[i] = THREE.DataUtils.toHalfFloat(from?.[i] ?? -1e3);
+  const map = new THREE.DataTexture(data, w, h, THREE.RedFormat, THREE.HalfFloatType);
+  map.name = 'water-past';
+  map.minFilter = map.magFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
 
 /** Values and lookups shared by the splats, the balls and the surface. */
 export class WaterShading {
@@ -66,8 +80,8 @@ export class WaterShading {
   readonly ripples = uniform(0);
   /** Gravity the ripples run at. */
   readonly gravity = uniform(9.81);
-  /** Arch of a dam: center x, z and radius. Water stops there along a clean curve. 0 is no dam. */
-  readonly arch = uniform(new THREE.Vector3());
+  /** How close to an edge it runs over the scene still draws itself under the water. */
+  readonly lipBand = uniform(0.07);
   /** How far above the water the view into it still draws. Rough ground pokes through a thin film. */
   readonly overlap = uniform(0.05);
   /** Rough distance to whatever the water mirrors. */
@@ -75,6 +89,8 @@ export class WaterShading {
 
   readonly surfaceTexture: ReturnType<typeof texture>;
   readonly causticTexture: ReturnType<typeof texture>;
+  /** Distance past the edge the water runs over. It stops there along a clean curve. */
+  private readonly pastTexture = texture(pastMap());
 
   constructor(surfaceMap: StorageTexture, causticMap: StorageTexture) {
     this.surfaceTexture = texture(surfaceMap);
@@ -87,6 +103,8 @@ export class WaterShading {
     this.causticTexture.value = sim.causticMap;
     const [w, d] = sim.size;
     this.region.value.set(sim.bed.x0, sim.bed.z0, w, d);
+    this.pastTexture.value.dispose();
+    this.pastTexture.value = pastMap(sim.bed);
     this.setSun(sim.sun);
   }
 
@@ -108,6 +126,14 @@ export class WaterShading {
 
   causticAt(uv: Vec2Node): Vec4Node {
     return this.causticTexture.sample(uv).level(float(0)) as unknown as Vec4Node;
+  }
+
+  pastAt(uv: Vec2Node): FloatNode {
+    return (this.pastTexture.sample(uv).level(float(0)) as unknown as Vec4Node).x;
+  }
+
+  dispose(): void {
+    this.pastTexture.value.dispose();
   }
 
   /** Color of something at `world`, seen from the camera through the water above it. */
@@ -168,7 +194,7 @@ export class WaterShading {
       // Points under the floor stay too: seen from the dry side there is no water in front of them,
       // and from above the surface hides them anyway.
       const bedY = this.causticAt(uv).y;
-      const upstream = length(world.xz.sub(this.arch.xy)).greaterThan(this.arch.z.add(0.07));
+      const upstream = this.pastAt(uv).lessThan(this.lipBand.negate());
       const covered = wet.and(upstream).and(world.y.lessThan(s.x.sub(0.02))).and(world.y.greaterThan(bedY.sub(0.015)));
       // The view into the water keeps a little more than what is under it, so a shore a few
       // millimeters deep still has a floor to show.
@@ -266,7 +292,7 @@ export function createSurfaceColor(shading: WaterShading, inputs: WaterSurfaceIn
   const top = Fn(([world, s]: [Vec3Node, Vec4Node]) => {
     const uv = shading.uvAt(world.xz).toVar();
     // Drawn all the way down to the first dry cell, so the front of a wave has no hole under it.
-    If(s.y.lessThan(0.02).or(length(world.xz.sub(shading.arch.xy)).lessThan(shading.arch.z)), () => {
+    If(s.y.lessThan(0.02).or(shading.pastAt(uv).greaterThan(0)), () => {
       Discard();
     });
     const wind = vec3(0).toVar();

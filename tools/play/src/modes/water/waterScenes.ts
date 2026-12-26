@@ -1,10 +1,11 @@
 import { getAtelierScene, getDemoFile, getDemoScan, getSr22Scene } from '../../splat/demoScenes';
 import type { GaussianSplatScene } from '../../splat/types';
-import { DAM_LAKE, DAM_METERS_PER_UNIT } from './damScene';
+import { DAM_CREST, DAM_LAKE, DAM_METERS_PER_UNIT } from './damScene';
 import type { LakeShape } from './shoreBed';
 import { parseSpringBeds, type SpringBeds, type SpringShape } from './springRun';
 import { CEDAR_SPRING } from './springScene';
 import { GRAVITY } from './WaterSim';
+import type { WaterLook } from './WaterView';
 
 export type WaterSceneKey = 'sr22' | 'atelier' | 'dam' | 'spring';
 
@@ -33,8 +34,20 @@ export interface WaterSetup {
   readonly metersPerUnit: number;
   /** A lake with a known outline. Without one the water floods whatever floor the scan has. */
   readonly lake?: LakeShape;
+  /** Height of the edge a lake runs over. */
+  readonly lipY?: number;
   /** A spring that runs over the scan's own stones. */
   readonly spring?: { readonly shape: SpringShape; readonly beds: SpringBeds };
+  /** Where more water pours into a lake from above. */
+  readonly source?: Triple;
+  /** How heavily a lake runs over its edge. 1 is usual. */
+  readonly heavy?: number;
+  /** Changes to how water in such a place usually looks. */
+  readonly look?: Partial<WaterLook>;
+  /** Width of the border where waves run out, for a lake wider than what is simulated. */
+  readonly openBorder?: number;
+  /** Size of the balls relative to life. */
+  readonly ballScale?: number;
   /** Where balls drop on a lake or at a spring. */
   readonly dropAt?: readonly [number, number];
 }
@@ -91,6 +104,7 @@ export async function loadWaterSetup(key: WaterSceneKey): Promise<WaterSetup | n
         sunAzimuthDeg: 60,
         metersPerUnit: DAM_METERS_PER_UNIT,
         lake: DAM_LAKE,
+        lipY: DAM_CREST.y,
         dropAt: [-0.3, -3.4]
       }
     );

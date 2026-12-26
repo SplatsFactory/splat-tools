@@ -54,7 +54,8 @@ export interface WaterLook {
   /** Outline of water that goes on past the simulated part. */
   readonly shore?: readonly (readonly [number, number])[];
   readonly moving?: MovingWater;
-  readonly arch?: readonly [number, number, number];
+  /** How close to the edge it runs over the scan still shows under the water. */
+  readonly lipBand?: number;
   /** Splats in the mirror image, from the front of the scene's list. A rippled lake needs few. */
   readonly mirrorSplats?: number;
 }
@@ -159,7 +160,7 @@ export class WaterView {
     shading.mirrorReach.value = look.mirrorReach;
     shading.overlap.value = look.overlap ?? 0.05;
     this.surfaceColor.sky.value.set(...look.sky);
-    shading.arch.value.set(...(look.arch ?? [0, 0, 0]));
+    shading.lipBand.value = look.lipBand ?? 0.07;
     this.skirt.visible = this.skirtOn = look.shore !== undefined;
     if (look.shore) {
       this.skirt.geometry.dispose();
@@ -389,6 +390,7 @@ export class WaterView {
   dispose(): void {
     this.splats.dispose();
     this.mirrorSplats.dispose();
+    this.shading.dispose();
     this.below.dispose();
     this.mirror.dispose();
     for (const mesh of [this.surface, this.skirt, this.stream, this.balls]) {

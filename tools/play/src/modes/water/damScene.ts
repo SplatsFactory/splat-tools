@@ -1,4 +1,4 @@
-import type { Crest, LakeShape } from './shoreBed';
+import { crestSpill, type Crest, type LakeShape } from './shoreBed';
 
 /**
  * Lake Summit Dam, from a drone scan. The scan is leveled from its camera solve and drawn at 0.06 of
@@ -40,5 +40,5 @@ export const DAM_LAKE: LakeShape = {
   region: { minX: -4.9, maxX: 5, minZ: -9.4, maxZ: 0.5 },
   shore: BANKS,
   floorY: -0.6,
-  crest: DAM_CREST
+  spill: crestSpill(DAM_CREST, BANKS)
 };
