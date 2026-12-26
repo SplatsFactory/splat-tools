@@ -1,6 +1,6 @@
 import type { PlayRuntime } from './playRuntime';
 
-export type PlayModeId = 'stage' | 'cloth' | 'tet';
+export type PlayModeId = 'stage' | 'cloth' | 'tet' | 'water';
 
 export interface PlayModeDescriptor {
   readonly id: PlayModeId;
@@ -10,7 +10,8 @@ export interface PlayModeDescriptor {
 export const PLAY_MODES: readonly PlayModeDescriptor[] = [
   { id: 'stage', label: 'Stage' },
   { id: 'cloth', label: 'Cloth' },
-  { id: 'tet', label: 'Squish' }
+  { id: 'tet', label: 'Squish' },
+  { id: 'water', label: 'Water' }
 ] as const;
 
 export function normalizePlayModeId(raw: string | null | undefined): PlayModeId | null {
@@ -19,6 +20,7 @@ export function normalizePlayModeId(raw: string | null | undefined): PlayModeId 
   if (key === 'stage') return 'stage';
   if (key === 'cloth') return 'cloth';
   if (key === 'tet' || key === 'squish') return 'tet';
+  if (key === 'water') return 'water';
   return null;
 }
 
@@ -35,7 +37,7 @@ export interface PlayModeHost {
 
 /**
  * Narrow lifecycle contract implemented by every lazy-loaded `/play` physics mode
- * (`stage`, `cloth`, `tet`). All modes share one `PlayRuntime` (`WebGPURenderer`,
+ * (`stage`, `cloth`, `tet`, `water`). All modes share one `PlayRuntime` (`WebGPURenderer`,
  * `GPUDevice`, `OrbitControls`, CSP-safe `.nedw` weights, and Safari atomic-CAS shim).
  */
 export interface PlayModeController {

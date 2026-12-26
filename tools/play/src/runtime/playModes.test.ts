@@ -22,6 +22,10 @@ import {
   type PlayModeId
 } from './modeTypes';
 
+const unusedLoader = async (): Promise<PlayModeController> => {
+  throw new Error('This test does not open Water.');
+};
+
 function makeStubController(
   modeId: PlayModeId,
   label: string,
@@ -96,7 +100,7 @@ describe('@splat-tools/play — lazy mode manager, teardown & command bus', () =
     });
 
     const mgr = new PlayModeManager({
-      loaders: { stage: stageLoader, cloth: clothLoader, tet: tetLoader },
+      loaders: { stage: stageLoader, cloth: clothLoader, tet: tetLoader, water: unusedLoader },
       createHost: (_id, isCancelled) => makeFakeHost(isCancelled)
     });
 
@@ -147,6 +151,7 @@ describe('@splat-tools/play — lazy mode manager, teardown & command bus', () =
             resolveCloth = resolve;
           });
         },
+        water: unusedLoader,
         tet: async () => {
           events.push('load:tet');
           return makeStubController('tet', 'Squish', events);
@@ -189,7 +194,8 @@ describe('@splat-tools/play — lazy mode manager, teardown & command bus', () =
           });
         },
         cloth: async () => makeStubController('cloth', 'Cloth', events),
-        tet: async () => makeStubController('tet', 'Squish', events)
+        tet: async () => makeStubController('tet', 'Squish', events),
+        water: unusedLoader
       },
       createHost: (_id, isCancelled) => makeFakeHost(isCancelled)
     });
@@ -210,7 +216,8 @@ describe('@splat-tools/play — lazy mode manager, teardown & command bus', () =
       loaders: {
         stage: async () => makeStubController('stage', 'Stage', events),
         cloth: async () => makeStubController('cloth', 'Cloth', events),
-        tet: async () => makeStubController('tet', 'Squish', events)
+        tet: async () => makeStubController('tet', 'Squish', events),
+        water: unusedLoader
       },
       createHost: (_id, isCancelled) => makeFakeHost(isCancelled)
     });
@@ -232,7 +239,7 @@ describe('@splat-tools/play — lazy mode manager, teardown & command bus', () =
     expect(initialState.mode).toBe('stage');
     expect(initialState.safariShimActive).toBe(true);
     expect(initialState.weightsSource).toBe('same-origin-fetch');
-    expect(initialState.availableModes).toEqual(['stage', 'cloth', 'tet']);
+    expect(initialState.availableModes).toEqual(['stage', 'cloth', 'tet', 'water']);
 
     // Stage command works in stage mode, cloth command is rejected cleanly
     expect(await registry.run('setDebugMode', { mode: 'wireframe' })).toMatchObject({

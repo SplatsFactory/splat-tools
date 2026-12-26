@@ -67,7 +67,7 @@ splat-tools/
 │   │   └── ui.ts                 # Instant PLY/SOG header, SH degree, bounds & opacity audit
 │   ├── sky/                      # /sky — Fix Sky dome + floater prune (lazy chunk)
 │   ├── colliders/                # /colliders — collision shell editor (lazy chunk)
-│   └── play/                     # /play — WebGPU Stage, Cloth and Squish (lazy chunk)
+│   └── play/                     # /play — WebGPU Stage, Cloth, Squish and Water (lazy chunk)
 └── apps/
     └── hub/                      # tools.monroes.space thin shell (~20 KB raw / <8 KB gz)
         ├── index.html
@@ -115,18 +115,25 @@ Below 760 px the view stacks above the rail and the HUD becomes one swipeable ro
 
 | Splats | Used by | Data | Sort |
 | --- | --- | --- | --- |
-| Static (`splat/WebGPUSplatMesh.ts`) | Stage, `/flight` | One float texture written once per scene (`splatDataTexture.ts`), three texels per splat | CPU counting sort in a Web Worker (`SplatDepthSorter.ts`); a re-sort uploads one `uint32` per splat |
+| Static (`splat/WebGPUSplatMesh.ts`) | Stage, Water, `/flight` | One float texture written once per scene (`splatDataTexture.ts`), three texels per splat | CPU counting sort in a Web Worker (`SplatDepthSorter.ts`); a re-sort uploads one `uint32` per splat |
 | Deforming (`runtime/gpuSplatPipeline.ts`) | Cloth, Squish | GPU buffers a simulation writes every frame | GPU bitonic sort and gather, every frame |
 
 The static pipeline also runs on the WebGL2 fallback. Its draw order follows the camera a frame or two behind, because the worker answers asynchronously. The first sort of a scene, forced sorts, and browsers without workers sort on the main thread.
 
 **Antialiasing.** The WebGPU renderer uses 4x MSAA only when it draws below 1.5 device pixels per CSS pixel on a desktop GPU (`runtime/antialias.ts`). On denser displays it is off: multisampling every overlapping splat roughly halved the frame rate, and splats have no hard edges to smooth. Mesh edges and one-pixel lines (poles, grids, collider wireframes) are slightly stepped without it. `?aa=1` and `?aa=0` force it on or off, and `getPerf` reports the choice as `msaaSamples`. The WebGL2 fallback never antialiases.
 
+**Water.** `modes/water` floods a scan.
+
+- `bedMap.ts` reads the floor, furniture and walls out of the splats as a height map. Anything overhead, such as a wing or a tabletop, lets water under it.
+- `WaterSim.ts` runs shallow water, floating balls and caustics in WebGPU compute. NeDO has no fluid solver, so this is separate from it. Volume is conserved.
+- Caustics trace light down through the surface onto the bed and add up where it lands, so they follow the real floor rather than a flat one. 1 means unchanged light, because a scan already holds its own lighting. Ripples bend light twice as much as real ones so ankle-deep water shows a pattern (`BEND`).
+- `WaterView.ts` draws the splats three times: what is under water, a half-size mirror image, and the scene. Splats leave no depth, so water cannot be blended over them. That is where nearly all of the cost is.
+
 **Timings.** Both tools collect frame, CPU, sort and GPU pass times (`runtime/framePerf.ts`).
 
 - `?perf=1` shows them in the status line and turns on GPU timestamp queries.
 - Commands: `getPerf`, `resetPerf`, `setPerfReadout { enabled }`, and in `/play` `setAutoOrbit { enabled, speed }`.
-- `node scripts/perf-baseline.mjs <origin> [--scan <file>]` runs Stage, Cloth, Squish and `/flight` with a moving camera and prints a table; `--aa 0|1` and `--dpr <n>` set antialiasing and pixel density. It needs Playwright, which this repo does not depend on. Run it on both revisions when changing a renderer.
+- `node scripts/perf-baseline.mjs <origin> [--scan <file>]` runs Stage, Cloth, Squish, Water and `/flight` with a moving camera and prints a table; `--aa 0|1` and `--dpr <n>` set antialiasing and pixel density. It needs Playwright, which this repo does not depend on. Run it on both revisions when changing a renderer.
 
 GPU draw time from timestamp queries overstates the cost when frames queue up. The frame interval with the frame-rate cap off is the number to compare.
 

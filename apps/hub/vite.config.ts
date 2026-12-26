@@ -29,6 +29,7 @@ export default defineConfig({
           if (id.includes('/tools/play/src/stage/manualPanes')) return 'pane-geometry';
           if (id.includes('/tools/play/src/modes/cloth/')) return 'mode-cloth';
           if (id.includes('/tools/play/src/modes/tet/')) return 'mode-tet';
+          if (id.includes('/tools/play/src/modes/water/')) return 'mode-water';
           if (id.includes('/tools/play/src/modes/stageMode') ||
               /\/tools\/play\/src\/stage\/(NedoDynamicStage|ProxyColliderSystem)/.test(id)) return 'mode-stage';
           if (id.includes('/tools/play/')) return 'tool-play';

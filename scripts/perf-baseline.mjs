@@ -6,7 +6,7 @@
 //                                  [--dpr <n>]
 //
 // <origin> is a served build (see "Safari replay" in AGENTS.md), e.g. http://127.0.0.1:8787.
-// --scan adds a large-scan run of Stage and /flight. The file is read locally by the page
+// --scan adds a large-scan run of Stage, Water and /flight. The file is read locally by the page
 // and never leaves this machine; its name is not written to the output.
 // --aa forces antialiasing off or on (the page's ?aa= switch); without it each page decides.
 // --dpr sets device pixels per CSS pixel (default 2).
@@ -14,7 +14,7 @@
 // PLAYWRIGHT_MODULE at its entry file, or run with it resolvable as "playwright".
 //
 // Every case opens the page with ?perf=1 and reads the tool's getPerf command.
-// The camera moves in every case so static splats re-sort every frame: Stage, Cloth and Squish
+// The camera moves in every case so static splats re-sort every frame: Stage, Cloth, Squish and Water
 // auto-orbit at 0.6° per frame, /flight flies its default path in ride-camera view.
 
 import { writeFile } from 'node:fs/promises';
@@ -98,6 +98,9 @@ const cases = [
   { id: 'stage-scan', label: 'Stage · large scan', tool: 'play', path: '/play?mode=stage&perf=1', orbit: true, scan: true },
   { id: 'cloth', label: 'Cloth · default', tool: 'play', path: '/play?mode=cloth&perf=1', orbit: true },
   { id: 'squish', label: 'Squish · default', tool: 'play', path: '/play?mode=tet&perf=1', orbit: true },
+  // The first fill pours for ten seconds, which takes extra substeps. Measure after it.
+  { id: 'water-sr22', label: 'Water · SR-22', tool: 'play', path: '/play?mode=water&perf=1', orbit: true, settle: 12 },
+  { id: 'water-scan', label: 'Water · large scan', tool: 'play', path: '/play?mode=water&perf=1', orbit: true, scan: true, settle: 14 },
   { id: 'flight-sr22', label: 'Flight · SR-22', tool: 'flight', path: '/flight?perf=1' },
   { id: 'flight-scan', label: 'Flight · large scan', tool: 'flight', path: '/flight?perf=1', scan: true }
 ].filter((c) => (!c.scan || scanPath) && (!only || only.includes(c.id)));
@@ -115,7 +118,7 @@ for (const c of cases) {
       await waitForFrames(page, c.tool, 5, 300_000);
     }
     if (c.orbit) await run(page, 'play', 'setAutoOrbit', { enabled: true, speed: 6 });
-    await sleep(3000);
+    await sleep((c.settle ?? 3) * 1000);
     await run(page, c.tool, 'resetPerf');
     await sleep(seconds * 1000);
     const perf = await run(page, c.tool, 'getPerf');
@@ -157,6 +160,7 @@ const rows = results.map((r) => {
     ms(r, 'gpuProject'),
     ms(r, 'gpuSort'),
     ms(r, 'gpuGather'),
+    ms(r, 'gpuWater'),
     ms(r, 'gpuDraw'),
     r.msaaSamples ? `${r.msaaSamples}x` : 'off',
     ''
@@ -166,8 +170,8 @@ const rows = results.map((r) => {
 const table = [
   `Chromium ${version}, 1440×900 at ${dpr}x, ${capped ? 'vsync on' : 'frame-rate cap off'}, ${seconds} s per case. Times in ms.`,
   '',
-  '| Case | Splats | fps | Frame | Frame p95 | Step | Render call | Sort on main thread | Sort in worker | Sorts/s | Upload MB/s | GPU project | GPU sort | GPU gather | GPU draw | MSAA |',
-  '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+  '| Case | Splats | fps | Frame | Frame p95 | Step | Render call | Sort on main thread | Sort in worker | Sorts/s | Upload MB/s | GPU project | GPU sort | GPU gather | GPU water | GPU draw | MSAA |',
+  '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   ...rows
 ].join('\n');
 console.log(table);

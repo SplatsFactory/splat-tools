@@ -58,6 +58,10 @@ export const PLAY_MODE_LOADERS: Record<PlayModeId, PlayModeLoader> = {
   tet: async (host) => {
     const mod = await import('./modes/tet/tetMode');
     return mod.createTetMode(host);
+  },
+  water: async (host) => {
+    const mod = await import('./modes/water/waterMode');
+    return mod.createWaterMode(host);
   }
 };
 
