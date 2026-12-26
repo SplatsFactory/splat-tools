@@ -131,7 +131,7 @@ The static pipeline also runs on the WebGL2 fallback. Its draw order follows the
 - `Falls.ts` and `Spring.ts` draw running water with splats added after the scan's own (`movingWater.ts`). Each one only moves a short way around its own spot, because draw order comes from where the scene says a splat is. How much shows at a spot is what left the crest or the tap when that water did, so a change travels down with the water.
 - **Lake Dam** (`shoreBed.ts`, `damScene.ts`): a lake with a traced shoreline whose bed ends in the dam's curved crest. What the simulation sends over the crest feeds the falls. The scene is 0.06 of life size, so gravity is too.
 - **Spring** (`springRun.ts`, `springScene.ts`): 1,600 drops are followed from the pipe over height maps of the scan's stones. Their paths carry the splats, and where they land feeds the pool. Past the pool the ground soaks the water up.
-- The water that was scanned is taken out of both scene files, apart from a few thin dribbles at the spring. The files are not in the repo: a build without them says the scene is not available.
+- The water that was scanned is taken out of both scene files, apart from a few thin dribbles at the spring. The files are not in the repo. The dam loads from `assets.monroes.space`, which lets `tools.monroes.space` and `localhost:8080` read it. The spring still needs work, so it only shows in a local build that has its files in `apps/hub/public/demos`.
 
 **Timings.** Both tools collect frame, CPU, sort and GPU pass times (`runtime/framePerf.ts`).
 

@@ -26,11 +26,11 @@ export async function getSr22Scene(): Promise<GaussianSplatScene | null> {
 
 const demoFiles = new Map<string, Promise<ArrayBuffer | null>>();
 
-/** A file from the demo folder, or null when it is not served. Fetched once. */
+/** A file from the demo folder, or from a full address. Null when it is not served. Fetched once. */
 export function getDemoFile(name: string): Promise<ArrayBuffer | null> {
   let file = demoFiles.get(name);
   if (!file) {
-    file = fetch(`/demos/${name}`, { credentials: 'same-origin' })
+    file = fetch(name.startsWith('https://') ? name : `/demos/${name}`, { credentials: 'same-origin' })
       // A host without the file answers with its start page.
       .then((res) => (!res.ok || res.headers.get('content-type')?.includes('html') ? null : res.arrayBuffer()))
       .catch(() => {
@@ -44,7 +44,7 @@ export function getDemoFile(name: string): Promise<ArrayBuffer | null> {
 
 const demoScans = new Map<string, GaussianSplatScene>();
 
-/** A scan from the demo folder, or null when it is not served. */
+/** A scan from the demo folder or a full address, or null when it is not served. */
 export async function getDemoScan(file: string, name: string): Promise<GaussianSplatScene | null> {
   const buffer = await getDemoFile(file);
   if (!buffer) return null;

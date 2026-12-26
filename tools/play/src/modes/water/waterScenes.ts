@@ -42,7 +42,8 @@ export interface WaterSetup {
 export const WATER_SCENES: readonly { readonly key: WaterSceneKey; readonly label: string }[] = [
   { key: 'sr22', label: 'SR-22' },
   { key: 'dam', label: 'Lake Dam' },
-  { key: 'spring', label: 'Spring' },
+  // Still being worked on, and its files are not hosted: local builds only.
+  ...(import.meta.env.DEV ? [{ key: 'spring', label: 'Spring' } as const] : []),
   { key: 'atelier', label: 'Atelier' }
 ];
 
@@ -51,6 +52,9 @@ export function isWaterSceneKey(value: unknown): value is WaterSceneKey {
 }
 
 const DAYLIGHT: Triple = [0.6, 0.76, 0.98];
+
+/** Too big for this repo. That host lets this site and localhost:8080 read it, not other ports. */
+const DAM_SCAN = 'https://assets.monroes.space/splat-assets/places/lake-summit-dam/water-v1.splat';
 
 /** Loads a built-in scene, or returns null when its file is not served. */
 export async function loadWaterSetup(key: WaterSceneKey): Promise<WaterSetup | null> {
@@ -69,7 +73,7 @@ export async function loadWaterSetup(key: WaterSceneKey): Promise<WaterSetup | n
     };
   }
   if (key === 'dam') {
-    const scene = await getDemoScan('lake-summit-dam.splat', 'Lake Summit Dam');
+    const scene = await getDemoScan(DAM_SCAN, 'Lake Summit Dam');
     return (
       scene && {
         key,
