@@ -1,6 +1,6 @@
 import * as T from 'three';
 import type { Vec3, WaterBodyV1 } from '@splat-tools/contracts';
-import { insideOutline, type Point2, type ScanExtent } from '@splat-tools/io';
+import { insideOutline, pointAtShare, type Point2, type ScanExtent } from '@splat-tools/io';
 import type { Mark } from './panel';
 import type { Stage } from './stage';
 
@@ -44,23 +44,10 @@ type Drag =
   | { readonly kind: 'stroke'; readonly points: Point2[] }
   | { readonly kind: 'end'; readonly fixed: Point2 };
 
-const shareAt = (line: readonly Vec3[], share: number): Vec3 => {
-  const steps = line.slice(1).map((p, k) => Math.hypot(p[0] - line[k][0], p[2] - line[k][2]));
-  let left = share * steps.reduce((a, b) => a + b, 0);
-  for (let k = 0; k < steps.length; k++) {
-    if (left <= steps[k] || k === steps.length - 1) {
-      const t = steps[k] > 0 ? Math.min(1, left / steps[k]) : 0;
-      return line[k].map((v, c) => v + (line[k + 1][c] - v) * t) as Vec3;
-    }
-    left -= steps[k];
-  }
-  return line[0];
-};
-
 /** The part of a line between two shares of its length. */
 function between(line: readonly Vec3[], from: number, to: number): Vec3[] {
   const steps = 40;
-  return Array.from({ length: steps + 1 }, (_, k) => shareAt(line, from + ((to - from) * k) / steps));
+  return Array.from({ length: steps + 1 }, (_, k) => pointAtShare(line, from + ((to - from) * k) / steps));
 }
 
 /** Draws the marks of every body of water over the scan, and turns clicks and drags into changes. */

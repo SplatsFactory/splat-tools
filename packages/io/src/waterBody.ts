@@ -78,7 +78,44 @@ export function startWater(
 export function withSpill(cloud: SplatCloudForCollision, body: WaterBodyV1, edge: readonly Point2[], extent: ScanExtent = scanExtent(cloud)): WaterBodyV1 {
   const wall = readSpillWall(cloud, edgeOf(edge, body.outline), body.scannedLevel, extent);
   const y = body.scannedLevel - dropHeight(wall) * OVERFLOW;
-  return { ...body, spill: { line: edge.map(([x, z]): Vec3 => [x, y, z]) } };
+  return { ...body, spill: moveSpill(body.spill, edge.map(([x, z]): Vec3 => [x, y, z])) };
+}
+
+/** Point at a share of a line's length, seen from above. */
+export function pointAtShare(line: readonly Vec3[], share: number): Vec3 {
+  const steps = line.slice(1).map((p, k) => Math.hypot(p[0] - line[k][0], p[2] - line[k][2]));
+  let left = share * steps.reduce((a, b) => a + b, 0);
+  for (let k = 0; k < steps.length; k++) {
+    if (left <= steps[k] || k === steps.length - 1) {
+      const t = steps[k] > 0 ? Math.min(1, left / steps[k]) : 0;
+      return line[k].map((v, c) => v + (line[k + 1][c] - v) * t) as Vec3;
+    }
+    left -= steps[k];
+  }
+  return line[0];
+}
+
+/** Share of a line's length that lies nearest to a point, seen from above. */
+function shareNearest(line: readonly Vec3[], [px, , pz]: Vec3): number {
+  let [best, share, along] = [Infinity, 0, 0];
+  for (let k = 1; k < line.length; k++) {
+    const [ax, , az] = line[k - 1];
+    const [dx, dz] = [line[k][0] - ax, line[k][2] - az];
+    const length = Math.hypot(dx, dz);
+    const t = length > 0 ? Math.min(1, Math.max(0, ((px - ax) * dx + (pz - az) * dz) / (length * length))) : 0;
+    const away = Math.hypot(ax + dx * t - px, az + dz * t - pz);
+    if (away < best) [best, share] = [away, along + length * t];
+    along += length;
+  }
+  return along > 0 ? share / along : 0;
+}
+
+/** A spill along a new line. Its dry stretch stays on the same stone, or goes if that is no longer under the line. */
+function moveSpill(old: WaterBodyV1['spill'], line: Vec3[]): NonNullable<WaterBodyV1['spill']> {
+  if (!old?.dry) return { line };
+  const [a, b] = old.dry.map((share) => shareNearest(line, pointAtShare(old.line, share)));
+  const dry: [number, number] = [Math.min(a, b), Math.max(a, b)];
+  return dry[1] - dry[0] < 0.01 ? { line } : { line, dry };
 }
 
 /** Reads the wall under a body's spill from the scan. */
@@ -236,7 +273,7 @@ export function withOutline(body: WaterBodyV1, outline: Point2[], tolerance: num
   if (!body.spill) return next;
   const line = body.spill.line.filter(([x, , z]) => nearestOnOutline(outline, [x, z]).distance <= tolerance);
   if (line.length === body.spill.line.length) return next;
-  if (line.length >= 2) return { ...next, spill: { line } };
+  if (line.length >= 2) return { ...next, spill: moveSpill(body.spill, line) };
   delete next.spill;
   return next;
 }

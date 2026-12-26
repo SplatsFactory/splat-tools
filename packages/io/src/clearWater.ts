@@ -34,6 +34,8 @@ const BANK_TOP = 0.14;
 const UNDER = 0.0034;
 const LOW_HAZE = 0.067;
 const FACE_BAND = 0.0073;
+/** How far copied stone may stand out from the wall, as a share of its height. The falls stand off three times that. */
+const FLUSH = 0.0045;
 const LIP_HAZE = 0.04;
 
 /** Takes scanned water out of a scan. The scan itself is left as it was. */
@@ -177,7 +179,9 @@ function shingle(cloud: SplatCloud, drop: Uint8Array, spill: Spill, dry: readonl
         if (level - under < wall.foot[column]) continue;
         const a = edgeAt(edge, k.along, edge.length * 0.04);
         const b = edgeAt(edge, s, edge.length * 0.04);
-        const out = wall.offset[column] + faceAt(wall, column, under) + k.away;
+        // Behind the falls, or dark stone would poke through them.
+        const away = Math.min(k.away, height * FLUSH - thickness(cloud, k.i, a.ox, a.oz) * 1.5);
+        const out = wall.offset[column] + faceAt(wall, column, under) + away;
         stones.push({
           from: k.i,
           at: [b.x + b.ox * out, level - under, b.z + b.oz * out],
@@ -189,6 +193,17 @@ function shingle(cloud: SplatCloud, drop: Uint8Array, spill: Spill, dry: readonl
     }
   }
   return stones;
+}
+
+/** How far a splat reaches along a level direction: one standard deviation. */
+function thickness({ rotations, scales }: SplatCloud, i: number, dx: number, dz: number): number {
+  const [x, y, z, w] = rotations.subarray(i * 4, i * 4 + 4);
+  const along = [
+    dx * (1 - 2 * (y * y + z * z)) + dz * 2 * (x * z - w * y),
+    dx * 2 * (x * y - w * z) + dz * 2 * (y * z + w * x),
+    dx * 2 * (x * z + w * y) + dz * (1 - 2 * (x * x + y * y))
+  ];
+  return Math.hypot(...along.map((v, c) => v * scales[i * 3 + c]));
 }
 
 /** Turns a packed quaternion about +y. */
