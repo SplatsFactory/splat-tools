@@ -1,10 +1,13 @@
 import * as THREE from 'three';
+import { collidersName, validateColliderDocument, type ColliderDocumentV1 } from '@splat-tools/contracts';
 import {
   createCancelledController,
   type PlayModeController,
   type PlayModeHost
 } from '../../runtime/modeTypes';
-import { parseSplatFile } from '../../splat/loaders';
+import { getDemoScan } from '../../splat/demoScenes';
+import { UPRIGHT, parseSplatFile, turnScene } from '../../splat/loaders';
+import { fileWaterSetup } from './fileWater';
 import { WaterRun } from './WaterRun';
 import type { BallKind } from './WaterSim';
 import {
@@ -143,6 +146,48 @@ export async function createWaterMode(host: PlayModeHost): Promise<PlayModeContr
     return next !== null;
   };
 
+  const inTray = (name: string) => host.getTrayFiles().find((f) => f.name === name);
+  const withoutEnding = (name: string) => name.replace(/\.(ply|splat)$/i, '');
+  const readWater = (input: unknown): ColliderDocumentV1 => {
+    const checked = validateColliderDocument(input);
+    if (!checked.ok) throw new Error(checked.errors[0]);
+    return checked.value;
+  };
+
+  /** Shows a scan the user opened, with the water that Physics saved for it if there is any. */
+  const openScan = async (file: File, saved?: ColliderDocumentV1): Promise<boolean> => {
+    const change = ++changes;
+    const opening = say(`Opening ${file.name}…`);
+    try {
+      const marks = saved ? undefined : inTray(collidersName(file.name));
+      const [buffer, water] = await Promise.all([file.arrayBuffer(), marks ? marks.text().then((t) => readWater(JSON.parse(t))) : saved]);
+      if (disposed || change !== changes) return false;
+      const scan = turnScene(parseSplatFile(buffer, file.name), water?.scene?.rotation ?? UPRIGHT);
+      const name = withoutEnding(file.name);
+      show((water && fileWaterSetup(name, scan, water)) ?? customWaterSetup(name, scan));
+      return true;
+    } finally {
+      if (notice === opening) notice = null;
+    }
+  };
+
+  /** Opens water that Physics saved. Its scan must be in the Tray, unless it comes with the site. */
+  const openWater = async (input: unknown): Promise<boolean> => {
+    const saved = readWater(input);
+    const name = saved.scene?.file;
+    if (!saved.water?.length) throw new Error('This file has no water');
+    if (!name) throw new Error('This file does not name its scan');
+    const file = inTray(name);
+    if (file) return openScan(file, saved);
+    const change = ++changes;
+    const scan = await getDemoScan(name, withoutEnding(name));
+    if (disposed || change !== changes) return false;
+    if (!scan) throw new Error(`Add ${name} to the Tray first`);
+    const { rotation } = saved.scene!;
+    show(fileWaterSetup(withoutEnding(name), rotation ? turnScene(scan, rotation) : scan, saved)!);
+    return true;
+  };
+
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
   const waterUnder = (ev: PointerEvent): THREE.Vector3 | null => {
@@ -219,12 +264,7 @@ export async function createWaterMode(host: PlayModeHost): Promise<PlayModeContr
       if (!disposed) run.frame(dt, camera, width, height, runtime.gpuTimer?.writes('water'));
     },
     async loadSplatFile(file) {
-      if (disposed) return;
-      host.setStatus(`Parsing ${file.name}…`);
-      const buffer = await file.arrayBuffer();
-      if (disposed) return;
-      const parsed = parseSplatFile(buffer, file.name, { normalize: true, flipY: true });
-      show(customWaterSetup(file.name.replace(/\.(ply|splat)$/i, ''), parsed));
+      if (!disposed) await openScan(file);
     },
     getStatusParts: () => {
       if (notice && performance.now() < notice.until) return [notice.text];
@@ -276,6 +316,14 @@ export async function createWaterMode(host: PlayModeHost): Promise<PlayModeContr
           if (!isWaterSceneKey(key)) return { ok: false, error: `Unknown water scene "${String(key)}"` };
           return open(key).then((ok) => (ok ? { ok, scene: key } : { ok, error: `Scene "${key}" is not available here` }));
         }
+        case 'openWater':
+          return openWater(args?.document).then(
+            (ok) => ({ ok, scene: run.setup.name }),
+            (e: Error) => {
+              say(e.message, NOTICE_SECONDS);
+              return { ok: false, error: e.message };
+            }
+          );
         case 'setWaterParams': {
           if (typeof args?.depth === 'number' && Number.isFinite(args.depth)) run.setDepth(args.depth);
           if (typeof args?.sunDeg === 'number' && Number.isFinite(args.sunDeg)) {

@@ -513,6 +513,13 @@ export function createPlayCommandRegistry(ctx: PlayCommandContext): ToolCommandR
       run: (args) => dispatchModeCommand('water', 'setWaterScene', args)
     },
     {
+      name: 'openWater',
+      title: 'Open Saved Water',
+      description: 'Run the water of a colliders.json saved by Physics. Its scan must be in the Tray, unless it comes with the site.',
+      inputSchema: { type: 'object', properties: { document: { type: 'object' } }, required: ['document'] },
+      run: (args) => dispatchModeCommand('water', 'openWater', args)
+    },
+    {
       name: 'setWaterParams',
       title: 'Update Water',
       description: 'Set water depth in meters, sun height in degrees, and whether caustics are drawn.',

@@ -46,6 +46,17 @@ function flatFloor(cloud: SplatCloudForCollision, { min, max, long }: ScanExtent
   return best >= heights.length * FLOOR_SHARE && at <= heights.length * LOWER_SHARE ? heights[at + (best >> 1)] : null;
 }
 
+/** Where most of a scan is, and how far that reaches. The rest is what the cameras saw behind it. */
+export function scanHeart({ count, positions, opacities }: SplatCloudForCollision): { middle: [number, number, number]; reach: number } {
+  const step = Math.max(1, Math.floor(count / 60_000));
+  const kept: number[] = [];
+  for (let i = 0; i < count; i += step) if (opacities[i] >= MIN_OPACITY) kept.push(i * 3);
+  const at = (values: number[], share: number) => values.sort((a, b) => a - b)[Math.floor(share * (values.length - 1))] ?? 0;
+  const middle = [0, 1, 2].map((c) => at(kept.map((i) => positions[i + c]), 0.5)) as [number, number, number];
+  const away = kept.map((i) => Math.hypot(...middle.map((v, c) => positions[i + c] - v)));
+  return { middle, reach: at(away, 0.75) };
+}
+
 /** Scans that stand on a flat floor were made in a room, a hangar or on tarmac. The rest are landscapes. */
 export const isOutdoors = (shape: ScanShape): boolean => shape.floor === null;
 

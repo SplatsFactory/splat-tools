@@ -481,7 +481,14 @@ export function mountPlayTool(container: HTMLElement, host?: PlayHostContext): (
       } else if (handoff && /\.json$/i.test(handoff.name)) {
         void handoff
           .text()
-          .then((txt) => commands.run('importColliders', { document: JSON.parse(txt) }))
+          .then(async (txt) => {
+            const document = JSON.parse(txt) as { water?: unknown };
+            const wet = Array.isArray(document.water) && document.water.length > 0 && rt.backendKind === 'webgpu';
+            if (!wet) return commands.run('importColliders', { document });
+            setActiveModeButtons('water');
+            await modeManager?.switchTo('water');
+            return commands.run('openWater', { document });
+          })
           .catch((err) => setStatus(`Import error: ${err instanceof Error ? err.message : String(err)}`));
       }
 

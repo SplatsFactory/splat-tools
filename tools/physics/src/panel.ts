@@ -23,6 +23,7 @@ export const PANEL = `<div class="ui ui-stage has-rail ph-studio">
     <section data-for="Solid">
       ${title('Scene')}
       <div class="ui-row fill">${button('SR-22')}${import.meta.env.DEV ? button('Lake Dam') : ''}${button('Tray splat', ' class="tray-io"')}<label class="btn">Open<input type="file" hidden accept=".splat,.ply,.json"></label></div>
+      ${row('Level')}
       <small class="ui-note" data-name></small>
       <hr>${title('Shell')}
       ${slider('detail', 'Detail', DETAIL.min, DETAIL.max, 1)}

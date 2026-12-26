@@ -1,4 +1,5 @@
-import type { ColliderDocumentV1, ColliderEntryV1, WaterBodyV1 } from '@splat-tools/contracts';
+import type { ColliderDocumentV1, ColliderEntryV1, Quat4, WaterBodyV1 } from '@splat-tools/contracts';
+import { turnBoth, turnPoint } from '@splat-tools/io';
 
 export interface ShellSettings {
   /** Blocks along the scan's longest side. */
@@ -13,6 +14,8 @@ export interface PhysicsState {
   readonly entries: readonly ColliderEntryV1[];
   readonly water: readonly WaterBodyV1[];
   readonly metersPerUnit: number;
+  /** Turn from the scan file's own coordinates to how it is shown. */
+  readonly turn: Quat4;
 }
 
 export const DETAIL = { min: 60, max: 260, usual: 120 } as const;
@@ -26,11 +29,11 @@ export type ShapeKind = (typeof SHAPES)[number];
 const isShape = (e: ColliderEntryV1) => (SHAPES as readonly string[]).includes(e.kind);
 
 /** The file for a scan: the shell read from it, and what was added by hand. */
-export function toDocument(shell: ColliderDocumentV1, state: PhysicsState): ColliderDocumentV1 {
-  const { settings, entries, water, metersPerUnit } = state;
+export function toDocument(shell: ColliderDocumentV1, state: PhysicsState, usual: Quat4): ColliderDocumentV1 {
+  const { settings, entries, water, metersPerUnit, turn } = state;
   return {
     ...shell,
-    scene: { ...shell.scene, ...(metersPerUnit !== 1 && { metersPerUnit }) },
+    scene: { ...shell.scene, ...(metersPerUnit !== 1 && { metersPerUnit }), ...(!sameTurn(turn, usual) && { rotation: turn }) },
     colliders: [...shell.colliders, ...entries],
     ...(water.length > 0 && { water: [...water] }),
     // Lets the tool open its own file again. Other readers skip it.
@@ -39,20 +42,27 @@ export function toDocument(shell: ColliderDocumentV1, state: PhysicsState): Coll
 }
 
 /** Picks up where a saved file left off. The shell is not read back, but built again. */
-export function fromDocument(document: ColliderDocumentV1, usual: ShellSettings): PhysicsState {
+export function fromDocument(document: ColliderDocumentV1, usual: Pick<PhysicsState, 'settings' | 'turn'>): PhysicsState {
   const saved = (document._shell ?? {}) as Partial<ShellSettings>;
   const within = (v: unknown, { min, max }: { min: number; max: number }, other: number) =>
     typeof v === 'number' && v >= min && v <= max ? v : other;
   return {
-    settings: { detail: within(saved.detail, DETAIL, usual.detail), fill: within(saved.fill, FILL, usual.fill) },
+    settings: { detail: within(saved.detail, DETAIL, usual.settings.detail), fill: within(saved.fill, FILL, usual.settings.fill) },
     entries: document.colliders.filter(isShape),
     water: document.water ?? [],
-    metersPerUnit: document.scene?.metersPerUnit ?? 1
+    metersPerUnit: document.scene?.metersPerUnit ?? 1,
+    turn: document.scene?.rotation ?? usual.turn
   };
 }
 
-/** Name of the file that belongs to a scan. */
-export const savedName = (scan: string) => `${scan.replace(/\.[^.]+$/, '')}.colliders.json`;
+export const sameTurn = (a: Quat4, b: Quat4): boolean => a.every((v, k) => v === b[k]);
+
+/** A shape that stays where it is on a scan that is turned. */
+export function turnEntry(e: ColliderEntryV1, by: Quat4): ColliderEntryV1 {
+  const half = (e.rotationY ?? 0) / 2;
+  const { rotationY: _, ...rest } = e;
+  return { ...rest, position: turnPoint(by, e.position), rotation: turnBoth(by, e.rotation ?? [0, Math.sin(half), 0, Math.cos(half)]) };
+}
 
 /** First of `stem 1`, `stem 2`… that no id in the list has. */
 export function freeId(stem: string, taken: readonly { readonly id: string }[]): { id: string; n: number } {

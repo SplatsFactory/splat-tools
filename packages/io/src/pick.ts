@@ -2,10 +2,12 @@ import type { Vec3 } from '@splat-tools/contracts';
 import type { SplatCloud } from './clearWater';
 import type { ScanExtent } from './shore';
 
-/** Fainter splats than this cannot be what someone is pointing at. */
-const MIN_ALPHA = 0.04;
+/** Fainter splats than this hide nothing, even many of them. */
+const MIN_ALPHA = 0.004;
 /** A spot counts as seen once this much of the view behind it is hidden. */
 const HIDDEN = 0.5;
+/** How far beside the line of sight to look when it goes through a hole, in radians: about 6 and 12 pixels. */
+const BESIDE = [0.008, 0.016] as const;
 
 /**
  * Where a line of sight meets a scan, going by what is seen there: splats add up from front to back
@@ -52,6 +54,30 @@ export function pickSurface(cloud: SplatCloud, from: Vec3, toward: Vec3): Vec3 |
   }
   return null;
 }
+
+/** What someone points at: the surface there, or the one right beside it when that spot is a hole in the scan. */
+export function pickAround(cloud: SplatCloud, from: Vec3, toward: Vec3): Vec3 | null {
+  const at = pickSurface(cloud, from, toward);
+  const length = Math.hypot(...toward);
+  if (at || !(length > 0)) return at;
+  const ahead = toward.map((v) => v / length) as Vec3;
+  const side = unit(cross(ahead, Math.abs(ahead[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]));
+  const over = cross(side, ahead);
+  for (const away of BESIDE) {
+    for (let k = 0; k < 8; k++) {
+      const [c, s] = [Math.cos((k * Math.PI) / 4) * away, Math.sin((k * Math.PI) / 4) * away];
+      const beside = pickSurface(cloud, from, ahead.map((v, axis) => v + side[axis] * c + over[axis] * s) as Vec3);
+      if (beside) return beside;
+    }
+  }
+  return null;
+}
+
+const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = (v: Vec3): Vec3 => {
+  const length = Math.hypot(...v);
+  return [v[0] / length, v[1] / length, v[2] / length];
+};
 
 /** How far around the line of sight to look for a flat surface, as shares of the scan. */
 const LOOK = [0.025, 0.045, 0.08] as const;

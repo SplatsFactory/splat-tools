@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import {
   validateColliderDocument,
   type ColliderDocumentV1,
-  type Vec3
+  type Vec3,
+  type Quat4
 } from '@splat-tools/contracts';
 import { DEFAULT_GAP_FILL_RADIUS_METERS } from '@splat-tools/io';
 import {
@@ -12,7 +13,7 @@ import {
 } from '../runtime/modeTypes';
 import { DEFAULT_ATELIER_LAYOUT, type GaussianSplatScene } from '../splat/types';
 import { getAtelierScene, getSr22Scene } from '../splat/demoScenes';
-import { parseSplatFile } from '../splat/loaders';
+import { UPRIGHT, parseSplatFile, turnedFrom } from '../splat/loaders';
 import { WebGPUSplatMesh } from '../splat/WebGPUSplatMesh';
 import { NedoDynamicStage } from '../stage/NedoDynamicStage';
 import type { ProxyDebugMode } from '../stage/ProxyColliderSystem';
@@ -117,6 +118,7 @@ export async function createStageMode(host: PlayModeHost): Promise<PlayModeContr
   let activeSceneFile = sr22Scene ? 'sr-22.splat' : 'atelier-procedural.splat';
   let activeSplatCount = initialDisplayScene.count;
   let customScene: GaussianSplatScene | null = null;
+  let customTurn: Quat4 = UPRIGHT;
   let sealRadiusMeters = DEFAULT_GAP_FILL_RADIUS_METERS;
   let debugMode: ProxyDebugMode = 'hidden';
   let pickingPane = false;
@@ -392,6 +394,13 @@ export async function createStageMode(host: PlayModeHost): Promise<PlayModeContr
   const importCollidersDoc = (doc: unknown) => {
     const res = stage.proxies.importColliderDocument(doc, true);
     if (res.ok) {
+      const from = (doc as ColliderDocumentV1).scene;
+      if (activeDemo === 'custom' && customScene && from?.rotation && from.file === activeSceneFile) {
+        customScene = turnedFrom(customScene, customTurn, from.rotation);
+        customTurn = from.rotation;
+        splatStage.setScene(toDisplayScene(customScene));
+        splatStage.update(camera, runtime.viewportWidth, runtime.viewportHeight, true);
+      }
       stage.proxies.setDebugMode(debugMode);
       syncPaneToolbar();
       host.setStatus(`Imported ${res.colliderCount} colliders (${res.manualPaneCount} glass panes)`);
@@ -425,6 +434,7 @@ export async function createStageMode(host: PlayModeHost): Promise<PlayModeContr
     setPickingMode(false);
     activeDemo = 'custom';
     customScene = parsed;
+    customTurn = UPRIGHT;
     activeSceneName = file.name.replace(/\.(ply|splat)$/i, '');
     activeSceneFile = file.name;
     activeSplatCount = displayScene.count;

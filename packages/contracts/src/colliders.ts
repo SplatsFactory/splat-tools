@@ -63,6 +63,11 @@ export interface ColliderSceneRefV1 {
   units?: 'meters';
   /** Real meters per unit, for a scan that is not drawn at life size. Falling and waves need it. */
   metersPerUnit?: number;
+  /**
+   * Turn from the scan file's own coordinates to the ones used here, for a scan that was leveled.
+   * Without one the scan is used the way the tools open it: turned half over around x.
+   */
+  rotation?: Quat4;
   bounds?: Bounds3;
 }
 
@@ -333,6 +338,9 @@ function validateDecodedTrimesh(
   }
 }
 
+/** Name of the file that says what is solid and where the water is in a scan. */
+export const collidersName = (scan: string): string => `${scan.replace(/\.[^.]+$/, '')}.colliders.json`;
+
 /**
  * Validates a `colliders.json` version 1 document shared across Track 3 (`splat-dynamic-stage`),
  * `tools.monroes.space/play`, `/flight`, `splat-flight`, and Splats Lab/Viewer.
@@ -377,6 +385,9 @@ export function validateColliderDocument(input: unknown): ValidationResult<Colli
       }
       if (s.metersPerUnit !== undefined && (!isFiniteNumber(s.metersPerUnit) || s.metersPerUnit <= 0)) {
         errors.push('scene.metersPerUnit: expected positive number');
+      }
+      if (s.rotation !== undefined && !(isQuat4(s.rotation) && Math.abs(Math.hypot(...s.rotation) - 1) < 1e-3)) {
+        errors.push('scene.rotation: expected a unit quaternion [x, y, z, w]');
       }
       if (s.bounds !== undefined && !isBounds3(s.bounds)) {
         errors.push('scene.bounds: expected valid { min: Vec3, max: Vec3 }');

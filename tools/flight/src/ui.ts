@@ -11,12 +11,13 @@ import {
   type FlightDocumentV1,
   type ToolCommandRegistry,
   type Vec2,
-  type Vec3
+  type Vec3,
+  type Quat4
 } from '@splat-tools/contracts';
 import { buildColliderDocumentFromSplat } from '@splat-tools/io';
 import { DEFAULT_ATELIER_LAYOUT, type GaussianSplatScene } from '../../play/src/splat/types';
 import { generateAtelierSplatStage } from '../../play/src/splat/proceduralStage';
-import { parseDotSplat, parseSplatFile } from '../../play/src/splat/loaders';
+import { UPRIGHT, parseDotSplat, parseSplatFile, turnedFrom } from '../../play/src/splat/loaders';
 import { WebGPUSplatMesh } from '../../play/src/splat/WebGPUSplatMesh';
 import { selectAntialias } from '../../play/src/runtime/antialias';
 import { FramePerf, isPerfRequested } from '../../play/src/runtime/framePerf';
@@ -385,8 +386,12 @@ export function mountFlightTool(container: HTMLElement, host?: FlightHostContext
     recordBtn.classList.add('warn');
   };
 
+  /** The user's own scan, while it is the one on screen. */
+  let opened: { readonly scene: GaussianSplatScene; readonly file: string; readonly turn: Quat4 } | null = null;
+
   const setSceneAndShell = (sceneData: GaussianSplatScene, name: string, file: string, demo: 'sr22' | 'atelier' | 'custom') => {
     activeSceneName = name;
+    opened = demo === 'custom' ? { scene: sceneData, file, turn: UPRIGHT } : null;
     setActiveBtn('[data-demo]', 'data-demo', demo === 'custom' ? '' : demo);
     mapCanvas.setSplatFootprint(sceneData);
 
@@ -910,6 +915,12 @@ export function mountFlightTool(container: HTMLElement, host?: FlightHostContext
       const txt = await f.text();
       const parsed = validateColliderDocument(JSON.parse(txt));
       if (parsed.ok) {
+        const { scene: from } = parsed.value;
+        if (opened && from?.rotation && from.file === opened.file) {
+          opened = { ...opened, scene: turnedFrom(opened.scene, opened.turn, from.rotation), turn: from.rotation };
+          mapCanvas.setSplatFootprint(opened.scene);
+          splatMesh?.setScene(opened.scene);
+        }
         activeColliders = parsed.value;
         colliderJsonArea.value = txt;
         setStatus3d(activeSceneName + ' · ' + f.name + ' · ' + parsed.value.colliders.length + ' colliders');

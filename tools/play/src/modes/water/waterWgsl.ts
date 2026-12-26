@@ -5,6 +5,9 @@ export const BALL_FLOATS = 16;
 /** Bytes of the `Params` uniform below. */
 export const WATER_PARAMS_BYTES = 160;
 
+/** Water piled up over the still level carries waves too, but no more of it than the time step allows for. */
+export const WAVE_HEAP = 0.15;
+
 const COMMON = /* wgsl */ `
 struct Params {
   grid: vec4<u32>,     // cells x, cells z, balls, unused
@@ -125,7 +128,7 @@ fn accelerate(@builtin(global_invocation_id) id: vec3<u32>) {
 fn carried(a: u32, b: u32, v: f32) -> f32 {
   let giver = select(b, a, v > 0.0);
   let sill = max(bed[a].x, bed[b].x);
-  let layer = clamp(surface(giver) - sill, 0.0, min(depth[giver], P.wave.y + max(0.0, surface(giver) - P.level.x)));
+  let layer = clamp(surface(giver) - sill, 0.0, min(depth[giver], P.wave.y + clamp(surface(giver) - P.level.x, 0.0, ${WAVE_HEAP})));
   return v * layer / P.domain.z;
 }
 
@@ -162,7 +165,7 @@ fn carried(a: u32, b: u32, v: f32) -> f32 {
   let giver = select(b, a, v > 0.0);
   let sill = max(bed[a].x, bed[b].x);
   let top = bed[giver].x + depth[giver] + pushed[giver];
-  let layer = clamp(top - sill, 0.0, min(depth[giver], P.wave.y + max(0.0, top - P.level.x)));
+  let layer = clamp(top - sill, 0.0, min(depth[giver], P.wave.y + clamp(top - P.level.x, 0.0, ${WAVE_HEAP})));
   return v * layer / P.domain.z * aux[giver].x;
 }
 

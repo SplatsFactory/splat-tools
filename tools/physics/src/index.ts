@@ -1,4 +1,5 @@
 import {
+  collidersName,
   createCommandRegistry,
   evaluateFlightClearance,
   isVec3,
@@ -7,6 +8,7 @@ import {
   type ColliderEntryV1 as Entry,
   type FlightDocumentV1,
   type JsonSchemaProperty,
+  type Quat4,
   type ToolCommandRegistry,
   type Vec3,
   type WaterBodyV1
@@ -19,12 +21,17 @@ import {
   lipOf,
   moveOutlinePoint,
   outlineBetween,
-  pickSurface,
+  pickAround,
   pickWater,
+  scanHeart,
   scanShape,
   simplifyLine,
   spillOf,
   startWater,
+  tiltOf,
+  turnBoth,
+  turnUpright,
+  upOver,
   withOutline,
   withSpill,
   type Point2,
@@ -32,7 +39,7 @@ import {
   type Spill
 } from '@splat-tools/io';
 import { getDemoScan } from '../../play/src/splat/demoScenes';
-import { parseSplatFile } from '../../play/src/splat/loaders';
+import { UPRIGHT, parseSplatFile, turnScene } from '../../play/src/splat/loaders';
 import type { GaussianSplatScene } from '../../play/src/splat/types';
 import { buildOrientedPaneFromPoints } from '../../play/src/stage/manualPanes';
 import { History } from './history';
@@ -48,8 +55,9 @@ import {
   freeId,
   fromDocument,
   lengthText,
-  savedName,
+  sameTurn,
   toDocument,
+  turnEntry,
   type PhysicsState,
   type ShellSettings
 } from './state';
@@ -82,9 +90,17 @@ interface Scan {
   readonly name: string;
   /** The user's own file. A demo has none. */
   readonly file?: File;
+  /** The splats as they are in the file. */
+  readonly raw: GaussianSplatScene;
+  /** The splats as shown, turned upright. */
   readonly cloud: GaussianSplatScene;
+  readonly turn: Quat4;
   readonly shape: ScanShape;
 }
+
+const AS_IT_IS: Quat4 = [0, 0, 0, 1];
+/** Demo scans are upright in their files. */
+const usualTurn = (file?: File): Quat4 => (file ? UPRIGHT : AS_IT_IS);
 
 /** Work in progress, so a look at another tool does not lose it. Gone when the page closes. */
 let kept: { readonly name: string; readonly file?: File; readonly state: PhysicsState } | null = null;
@@ -105,7 +121,7 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
   let scan: Scan | null = null;
   /** Counts loads and step changes, so a slow one cannot replace a newer one. */
   let turn = 0;
-  let history = new History<PhysicsState>({ settings: { detail: DETAIL.usual, fill: 0 }, entries: [], water: [], metersPerUnit: 1 });
+  let history = new History<PhysicsState>({ settings: { detail: DETAIL.usual, fill: 0 }, entries: [], water: [], metersPerUnit: 1, turn: AS_IT_IS });
   /** A change still being made with a slider or a drag. Undo sees only the end of it. */
   let draft: PhysicsState | null = null;
   let shell: (Shell & { readonly settings: ShellSettings; readonly cloud: GaussianSplatScene }) | null = null;
@@ -114,7 +130,9 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
   let step: Step = 'Solid';
   let selected = '';
   let surface: Surface = 'Wire';
+  /** Spots clicked so far, for a patch or to level the scan. */
   let corners: Vec3[] | null = null;
+  let leveling = false;
   let flight: FlightDocumentV1 | undefined;
   let waterId = '';
   let mark: Mark | null = 'Outline';
@@ -138,7 +156,7 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
     addWater: (ray) => {
       const { cloud, shape } = need();
       const [from, toward] = [ray.origin.toArray(), ray.direction.toArray()];
-      const at = pickWater(cloud, from, toward, shape) ?? pickSurface(cloud, from, toward);
+      const at = pickWater(cloud, from, toward, shape) ?? pickAround(cloud, from, toward);
       if (at) run('addWater', { at });
       else fail('Click a surface');
     },
@@ -151,7 +169,7 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
     spill: (from, to) => run('markSpill', { from, to }),
     dry: (from, to) => run('markPatch', { from, to }),
     source: (ray) => {
-      const at = pickSurface(need().cloud, ray.origin.toArray(), ray.direction.toArray());
+      const at = pickAround(need().cloud, ray.origin.toArray(), ray.direction.toArray());
       if (at) run('markSource', { at });
       else fail('Click a surface');
     }
@@ -196,7 +214,7 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
     return shell;
   }
 
-  const documentNow = () => toDocument(shellNow().document, now());
+  const documentNow = () => toDocument(shellNow().document, now(), usualTurn(need().file));
 
   /** The wall under a body's spill. Read again only when that body changes. */
   function spillNow(it: WaterBodyV1): Spill | null {
@@ -211,6 +229,10 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
   function refresh(): void {
     if (!scan || disposed) return;
     const state = now();
+    if (!sameTurn(scan.turn, state.turn)) {
+      scan = turned(scan, state.turn);
+      stage.show(scan.cloud, isOutdoors(scan.shape));
+    }
     panel.step(step);
     for (const name of ['Undo', 'Redo'] as const) panel.enable(name, name === 'Undo' ? history.canUndo : history.canRedo);
     if (step === 'Solid') refreshSolid(state);
@@ -231,7 +253,8 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
     panel.slide('detail', settings.detail, lengthText((shape.long / settings.detail) * metersPerUnit));
     panel.slide('fill', settings.fill, lengthText(shape.long * settings.fill * metersPerUnit));
     for (const s of SURFACES) panel.press(s, s === surface);
-    panel.press('Patch', corners !== null);
+    panel.press('Patch', corners !== null && !leveling);
+    panel.press('Level', corners !== null && leveling);
     const { mode } = solid.gizmo;
     panel.press('Move', mode === 'translate');
     panel.press('Rotate', mode === 'rotate');
@@ -249,7 +272,8 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
     }
     solid.show(true);
     solid.sync({ entries, selected, surface, corners, tooClose });
-    panel.say(corners ? `Patch · Point ${corners.length + 1} / 3` : `${triangles.toLocaleString()} triangles`);
+    if (corners) panel.say(leveling ? `Click three spots at the same height · ${corners.length + 1} / 3` : `Patch · Point ${corners.length + 1} / 3`);
+    else panel.say([note, `${triangles.toLocaleString()} triangles`].filter(Boolean).join(' · '));
   }
 
   function slideLevel(it: WaterBodyV1): void {
@@ -308,6 +332,11 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
 
   // Scans and files
 
+  function turned({ name, file, raw }: Pick<Scan, 'name' | 'file' | 'raw'>, turn: Quat4): Scan {
+    const cloud = sameTurn(turn, AS_IT_IS) ? raw : turnScene(raw, turn);
+    return { name, file, raw, cloud, turn, shape: scanShape(cloud) };
+  }
+
   async function readScan(from: { readonly file: File } | { readonly demo: string }): Promise<Scan> {
     let cloud: GaussianSplatScene | null;
     let name: string;
@@ -315,14 +344,15 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
       name = from.file.name;
       panel.say(`Opening ${name}…`);
       const data = await from.file.arrayBuffer();
-      cloud = parseSplatFile(data, name, { normalize: true, flipY: true });
+      cloud = parseSplatFile(data, name);
     } else {
       name = from.demo;
       panel.say(`Opening ${name}…`);
       cloud = await getDemoScan(name, name);
     }
     if (!cloud || cloud.count === 0) throw new Error(`Cannot open ${name}`);
-    return { name, file: 'file' in from ? from.file : undefined, cloud, shape: scanShape(cloud) };
+    const file = 'file' in from ? from.file : undefined;
+    return turned({ name, file, raw: cloud }, usualTurn(file));
   }
 
   async function open(from: { readonly file: File } | { readonly demo: string }, build?: (usual: PhysicsState) => PhysicsState): Promise<void> {
@@ -342,10 +372,12 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
       settings: { detail: DETAIL.usual, fill: defaultFill(next.shape) },
       entries: [],
       water: [],
-      metersPerUnit: demo?.metersPerUnit ?? 1
+      metersPerUnit: demo?.metersPerUnit ?? 1,
+      turn: next.turn
     };
-    scan = next;
     history = new History(build ? build(usual) : usual);
+    const { turn: shown } = history.current;
+    scan = sameTurn(shown, next.turn) ? next : turned(next, shown);
     draft = null;
     shell = null;
     spill = null;
@@ -357,8 +389,9 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
     note = '';
     adding = step === 'Water' && history.current.water.length === 0;
     panel.get('[data-name]').textContent = next.name;
-    stage.show(next.cloud, isOutdoors(next.shape));
-    stage.frameScan(next.shape, demo?.eye, demo?.target);
+    stage.show(scan.cloud, isOutdoors(scan.shape));
+    const { middle, reach } = scanHeart(scan.cloud);
+    stage.frameScan(scan.shape, demo?.eye ?? middle.map((v, k) => v + reach * [1.05, 0.9, 1.2][k]), demo?.target ?? middle);
     if (step === 'Try') step = 'Water';
     refresh();
   }
@@ -368,10 +401,10 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
     const parsed = validateColliderDocument(input);
     if (!parsed.ok) throw new Error(parsed.errors[0]);
     const name = parsed.value.scene?.file;
-    const resume = (usual: PhysicsState) => fromDocument(parsed.value, usual.settings);
+    const resume = (usual: PhysicsState) => fromDocument(parsed.value, usual);
     if (!name || name === scan?.name) {
       if (!scan) throw new Error('Open its scan first');
-      commit(fromDocument(parsed.value, history.current.settings));
+      commit(fromDocument(parsed.value, { settings: history.current.settings, turn: usualTurn(scan.file) }));
       return;
     }
     const file = host.getTrayFiles().find((f) => f.name === name);
@@ -407,6 +440,7 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
     leaveTry();
     step = next;
     corners = null;
+    note = '';
     adding = next === 'Water' && now().water.length === 0;
     refresh();
   }
@@ -506,6 +540,24 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
       schema: { type: 'object', properties: { document: { type: 'object' } }, required: ['document'] },
       run: (a) => openSaved(a.document)
     },
+    level: {
+      about: 'Turns the scan so that three points lie at one height. Water needs that',
+      schema: { type: 'object', properties: { points: { type: 'array', items: { type: 'array' }, minItems: 3, maxItems: 3 } }, required: ['points'] },
+      run: (a) => {
+        if (!Array.isArray(a.points) || a.points.length !== 3) throw new Error('Expected three points');
+        const { entries, water, turn } = history.current;
+        if (water.length > 0) throw new Error('Level the scan before adding water');
+        const [p, q, r] = a.points.map(point3);
+        const up = upOver([p, q, r], stage.camera.position.toArray());
+        if (!up) throw new Error('Click three spots that are not in one line');
+        const by = turnUpright(up);
+        const tilt = tiltOf(up);
+        note = `Leveled by ${tilt.toFixed(1)}°`;
+        stage.turnView(by);
+        commit({ turn: turnBoth(by, turn), entries: entries.map((e) => turnEntry(e, by)) });
+        return { tilt };
+      }
+    },
     setShell: {
       about: 'Blocks along the longest side of the scan, and the gap to close as a share of that side',
       schema: {
@@ -604,7 +656,8 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
         waterId = id;
         adding = false;
         mark = 'Outline';
-        note = found ? '' : 'No open water there. Started a pool';
+        const leans = !found && need().file !== undefined && sameTurn(history.current.turn, UPRIGHT);
+        note = found ? '' : `No open water there. Started a pool${leans ? '. If the scan leans, Level it under Solid' : ''}`;
         commit({ water: [...water, made] });
         return { id, found };
       }
@@ -774,7 +827,7 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
       schema: { type: 'object', properties: { download: { type: 'boolean' } } },
       run: (a) => {
         const result = documentNow();
-        const file = new File([JSON.stringify(result)], savedName(need().name), { type: 'application/json' });
+        const file = new File([JSON.stringify(result)], collidersName(need().name), { type: 'application/json' });
         host.addTrayFile(file);
         if (a.download) {
           const link = document.createElement('a');
@@ -825,6 +878,12 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
     mark = mark === next ? null : next;
     refresh();
   };
+  const pickThree = (level: boolean) => {
+    corners = corners && leveling === level ? null : [];
+    leveling = level;
+    note = '';
+    refresh();
+  };
   const turnGizmo = (mode: GizmoMode) => {
     solid.gizmo.setMode(mode);
     refresh();
@@ -857,11 +916,8 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
     'Spill edge': () => pickMark('Spill edge'),
     Source: () => pickMark('Source'),
     // Under Solid it closes holes in the shell, under Water it marks dry stone.
-    Patch: () => {
-      if (step === 'Water') return pickMark('Patch');
-      corners = corners ? null : [];
-      refresh();
-    },
+    Patch: () => (step === 'Water' ? pickMark('Patch') : pickThree(false)),
+    Level: () => pickThree(true),
     'Delete mark': () => run('removeMark', { mark: mark ?? 'Outline' }),
     Keep: () => run('setWater', { scanned: 'keep' }),
     Remove: () => run('setWater', { scanned: 'remove' }),
@@ -945,14 +1001,14 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
       if (id !== selected) run('select', { id });
       return;
     }
-    const at = pickSurface(scan.cloud, ray.origin.toArray(), ray.direction.toArray());
+    const at = pickAround(scan.cloud, ray.origin.toArray(), ray.direction.toArray());
     if (!at) return fail('Click a surface');
     corners.push(at);
     if (corners.length < 3) return refresh();
     const points = corners;
     corners = null;
     refresh();
-    run('addPatch', { points });
+    run(leveling ? 'level' : 'addPatch', { points });
   });
   const onKey = (ev: KeyboardEvent) => {
     if (!(ev.metaKey || ev.ctrlKey) || ev.key.toLowerCase() !== 'z' || step === 'Try') return;

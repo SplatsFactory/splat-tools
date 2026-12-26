@@ -1,7 +1,8 @@
 import * as T from 'three';
 import { WebGPURenderer } from 'three/webgpu';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import type { ScanExtent } from '@splat-tools/io';
+import type { Quat4 } from '@splat-tools/contracts';
+import { turnPoint, type ScanExtent } from '@splat-tools/io';
 import { railInset } from '@splat-tools/ui';
 import { selectAntialias } from '../../play/src/runtime/antialias';
 import { OUTDOORS, outdoorBackdrop, type BackdropScene } from '../../play/src/splat/backdrop';
@@ -99,12 +100,11 @@ export class Stage {
     (this.scene as BackdropScene).backgroundNode = outdoors ? outdoorBackdrop(OUTDOORS.sky) : null;
   }
 
-  /** Puts the camera where all of a scan can be seen, or at a given spot. */
-  frameScan({ min, max, long }: ScanExtent, eye?: readonly number[], target?: readonly number[]): void {
+  /** Puts the camera at a spot, and lets it go as far and as near as suits the scan. */
+  frameScan({ long }: ScanExtent, eye: readonly number[], target: readonly number[]): void {
     this.long = long;
-    this.orbit.target.fromArray(target ?? min.map((v, k) => (v + max[k]) / 2));
-    if (eye) this.camera.position.fromArray(eye);
-    else this.camera.position.set(7, 4, 8).normalize().multiplyScalar(long * 0.95).add(this.orbit.target);
+    this.orbit.target.fromArray(target);
+    this.camera.position.fromArray(eye);
     this.setReach(long);
     this.orbit.update();
   }
@@ -115,6 +115,13 @@ export class Stage {
     this.orbit.minDistance = long * 0.02;
     this.orbit.maxDistance = long * 2.5;
     this.camera.updateProjectionMatrix();
+    this.wake();
+  }
+
+  /** Keeps looking at the same spot of a scan that was turned. */
+  turnView(by: Quat4): void {
+    for (const p of [this.camera.position, this.orbit.target]) p.fromArray(turnPoint(by, p.toArray()));
+    this.orbit.update();
     this.wake();
   }
 

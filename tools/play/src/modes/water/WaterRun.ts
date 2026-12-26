@@ -5,16 +5,17 @@ import type { WebGPUSplatOptions } from '../../splat/WebGPUSplatMesh';
 import { bedAt, buildBedMap, clearestSpot, hoseArea, levelFloorCover, volumeAtLevel, type BedMap } from './bedMap';
 import { Falls } from './Falls';
 import type { MovingWater } from './movingWater';
-import { buildShoreBed } from './shoreBed';
+import { buildShoreBed, type LakeShape } from './shoreBed';
 import { Spring } from './Spring';
 import { buildSpringBed, traceRun } from './springRun';
 import { gravityFor, type WaterSetup } from './waterScenes';
-import { GRAVITY, WaterSim, type BallKind } from './WaterSim';
+import { GRAVITY, WaterSim, smallestCell, type BallKind } from './WaterSim';
 import { WaterView, type WaterLook } from './WaterView';
 import { MAX_BALLS } from './waterWgsl';
 
 /** Grid cells along the longer side of the water. */
 const CELLS = 448;
+const FEWEST_CELLS = 64;
 /** Seconds it takes to pour the first fill. */
 const FILL_SECONDS = 10;
 const LEVEL_STEPS = 96;
@@ -71,6 +72,12 @@ function levelTable(map: BedMap, top: number): { levelFor(volume: number): numbe
   };
 }
 
+/** Cells for a lake. A small pool gets fewer, or its waves would outrun them. */
+function lakeCells({ region: { minX, maxX, minZ, maxZ } }: LakeShape, gravity: number): number {
+  const side = Math.max(maxX - minX, maxZ - minZ);
+  return Math.max(FEWEST_CELLS, Math.min(CELLS, Math.floor(side / smallestCell(gravity))));
+}
+
 /** Water running in one scene: the simulation, how it is drawn, and what is poured and dropped into it. */
 export class WaterRun {
   readonly group = new THREE.Group();
@@ -121,7 +128,7 @@ export class WaterRun {
     const gravity = gravityFor(next);
     const paths = source ? traceRun(source.shape, source.beds, SPRING_PATHS) : [];
     const bed = lake
-      ? buildShoreBed(lake, CELLS)
+      ? buildShoreBed(lake, lakeCells(lake, gravity))
       : source
         ? buildSpringBed(source.shape, source.beds, paths, SPRING_CELLS)
         : buildBedMap(next.scene, { cells: CELLS });

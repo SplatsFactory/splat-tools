@@ -1,3 +1,5 @@
+import type { Quat4 } from '@splat-tools/contracts';
+import { turnBoth, turnCloud } from '@splat-tools/io';
 import type { GaussianSplatScene, SplatBounds } from './types';
 
 interface PlyProperty {
@@ -611,6 +613,19 @@ export function parseDotSplat(
 /**
  * Automatically dispatches PLY vs SPLAT parsing based on filename extension or buffer magic.
  */
+export function turnScene(scene: GaussianSplatScene, turn: Quat4): GaussianSplatScene {
+  const turned = turnCloud(scene, turn);
+  return { ...turned, bounds: computeSplatBounds(turned.positions) };
+}
+
+/** Scans come out of training upside down. Half a turn around x sets them right. */
+export const UPRIGHT: Quat4 = [1, 0, 0, 0];
+
+/** A scan shown with turn `from`, shown with turn `to` instead. */
+export function turnedFrom(scene: GaussianSplatScene, [x, y, z, w]: Quat4, to: Quat4): GaussianSplatScene {
+  return turnScene(scene, turnBoth(to, [-x, -y, -z, w]));
+}
+
 export function parseSplatFile(
   buffer: ArrayBuffer,
   filename: string,

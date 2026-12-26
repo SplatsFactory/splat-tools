@@ -33,6 +33,8 @@ const DROP = 0.0085;
 /** Share of directions that must meet the shore, so water does not run off where the scan ends. */
 const ENCLOSED = 0.66;
 const DIRECTIONS = 24;
+/** A shorter share of the outline than this is a gap in the scan, not a spill. */
+const LEAST_SPILL = 0.05;
 /** Cells the water reaches in under the bank, which then hides its edge. */
 const TUCK = 3;
 
@@ -298,7 +300,7 @@ function dropStretch(
     if (!bridged[k] || bridged[(k + n - 1) % n]) continue;
     let run = 0;
     while (run < n && bridged[(k + run) % n]) run++;
-    if (run < 6 || (best && run <= best.edge.length)) continue;
+    if (run < Math.max(6, n * LEAST_SPILL) || (best && run <= best.edge.length)) continue;
     const turned = [...path.slice(k), ...path.slice(0, k)];
     best = { edge: turned.slice(0, run), rest: turned.slice(run) };
   }

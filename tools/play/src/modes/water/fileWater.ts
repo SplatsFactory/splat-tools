@@ -1,5 +1,5 @@
 import type { ColliderDocumentV1, WaterBodyV1 } from '@splat-tools/contracts';
-import { columnAt, dropHeight, isOutdoors, levelRange, lipOf, prepareWater, scanExtent, scanShape, type ScanExtent, type Spill, type SplatCloud } from '@splat-tools/io';
+import { columnAt, dropHeight, isOutdoors, levelRange, lipOf, pickSurface, prepareWater, scanExtent, scanShape, type ScanExtent, type Spill, type SplatCloud } from '@splat-tools/io';
 import { OUTDOORS } from '../../splat/backdrop';
 import type { GaussianSplatScene } from '../../splat/types';
 import { waterRegion } from './shoreBed';
@@ -126,10 +126,11 @@ export function fileWaterSetup(name: string, scan: GaussianSplatScene, document:
   const drop = spill ? dropHeight(spill.wall) : long * 0.11;
   const { clarity } = body;
   const outdoors = isOutdoors(scanShape(full));
+  const shown = biggestFirst(cloud);
   return {
     key: 'custom',
     name,
-    scene: { ...full, ...biggestFirst(cloud) },
+    scene: { ...full, ...shown },
     depth,
     depths: [low - body.floorY, high - body.floorY],
     sky: OUTDOORS.sky,
@@ -137,6 +138,9 @@ export function fileWaterSetup(name: string, scan: GaussianSplatScene, document:
     exposure: outdoors ? OUTDOORS.exposure : 1,
     sunAzimuthDeg: 60,
     metersPerUnit,
+    ...(spill ? facing(spill, body) : overlooking(body, shown)),
+    maxDistance: long,
+    far: long * 5,
     lake: { region, shore: body.outline, floorY: body.floorY, spill: spill ?? undefined, standing: standingIn(cloud, body, long) },
     lipY: lipOf(body),
     source: body.source,
@@ -153,6 +157,51 @@ export function fileWaterSetup(name: string, scan: GaussianSplatScene, document:
     },
     dropAt: dropSpot(body, spill)
   };
+}
+
+/** Where to stand to see falls: in front of them, a little over the water. */
+function facing({ wall }: Spill, { level, outline }: WaterBodyV1): { eye: [number, number, number]; target: [number, number, number] } {
+  const c = columnAt(wall, wall.length / 2);
+  const [a, b] = [0, wall.columns - 1];
+  // Across from the two ends, because the lip may bend.
+  const [dx, dz] = [wall.lip[b * 3] - wall.lip[a * 3], wall.lip[b * 3 + 2] - wall.lip[a * 3 + 2]];
+  const run = Math.hypot(dx, dz) || 1;
+  const side = Math.sign(-dz * wall.out[c * 2] + dx * wall.out[c * 2 + 1]) || 1;
+  const drop = dropHeight(wall);
+  const back = Math.max(...outline.map(([x, z]) => Math.hypot(x - wall.lip[c * 3], z - wall.lip[c * 3 + 2])));
+  const far = Math.max(wall.length * 1.6, drop * 2.6, back * 0.6);
+  const at = (out: number, y: number): [number, number, number] => [
+    wall.lip[c * 3] + ((-dz * side) / run) * out,
+    y,
+    wall.lip[c * 3 + 2] + ((dx * side) / run) * out
+  ];
+  return { eye: at(far, level + drop * 0.7), target: at(0, level - drop * 0.25) };
+}
+
+/** Splats that are looked through to find a free view. The biggest ones hide the most. */
+const IN_THE_WAY = 60_000;
+
+/** Where to stand to see water that lies still: over it, on the side where the least stands in front. */
+export function overlooking(body: WaterBodyV1, cloud: SplatCloud): { eye: [number, number, number]; target: [number, number, number] } {
+  const [x, z] = dropSpot(body, null);
+  const reach = Math.max(...body.outline.map((p) => Math.hypot(p[0] - x, p[1] - z)));
+  const biggest = { ...cloud, count: Math.min(cloud.count, IN_THE_WAY) };
+  const spots = [[x, z], ...[0, 1, 2, 3].map((k) => body.outline[Math.floor((k * body.outline.length) / 4)].map((v, axis) => v + ([x, z][axis] - v) * 0.4))];
+  let best = { seen: -1, eye: [x, body.level + reach * 2, z] as [number, number, number] };
+  for (const up of [0.6, 0.9, 1.2]) {
+    for (let k = 0; k < 12; k++) {
+      const turn = (k * Math.PI) / 6;
+      const out = Math.cos(up) * reach * 2;
+      const eye: [number, number, number] = [x + Math.sin(turn) * out, body.level + Math.sin(up) * reach * 2, z + Math.cos(turn) * out];
+      const seen = spots.filter(([sx, sz]) => {
+        const toward: [number, number, number] = [sx - eye[0], body.level - eye[1], sz - eye[2]];
+        const front = pickSurface(biggest, eye, toward);
+        return !front || front[1] < body.level + reach * 0.05;
+      }).length;
+      if (seen > best.seen) best = { seen, eye };
+    }
+  }
+  return { eye: best.eye, target: [x, body.level, z] };
 }
 
 /** Balls drop where one can watch them float to the edge: on the water, a little behind its middle. */
