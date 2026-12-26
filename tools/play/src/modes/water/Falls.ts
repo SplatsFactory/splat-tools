@@ -25,6 +25,7 @@ import {
 import { uploadStorageBuffer } from '../../runtime/gpuSplatPipeline';
 import type { PlacedSplat } from '../../splat/WebGPUSplatMesh';
 import type { GaussianSplatScene } from '../../splat/types';
+import { appendSplats, type MovingWater } from './movingWater';
 import { crestAt, faceRadius, footAt, type Crest } from './shoreBed';
 import type { WaterSim } from './WaterSim';
 
@@ -85,7 +86,7 @@ interface Fall {
  * splat halfway down shows what went over the crest when its water left, so a wave that spills over
  * runs down the wall as a thicker band.
  */
-export class Falls {
+export class Falls implements MovingWater {
   /** The scan with the falling splats added at the end. */
   readonly scene: GaussianSplatScene;
   private readonly firstDrop: number;
@@ -245,18 +246,6 @@ export class Falls {
 
 /** Adds splats spread over the dam's face, streaked along the way water runs, and spray at its foot. */
 function withFallingSplats(scan: GaussianSplatScene, crest: Crest): GaussianSplatScene {
-  const extra = DROPS + SPRAY;
-  const count = scan.count + extra;
-  const grow = (from: Float32Array, size: number) => {
-    const to = new Float32Array(count * size);
-    to.set(from.subarray(0, scan.count * size));
-    return to;
-  };
-  const positions = grow(scan.positions, 3);
-  const scales = grow(scan.scales, 3);
-  const rotations = grow(scan.rotations, 4);
-  const colors = grow(scan.colors, 3);
-  const opacities = grow(scan.opacities, 1);
   let seed = 7;
   const random = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -266,8 +255,7 @@ function withFallingSplats(scan: GaussianSplatScene, crest: Crest): GaussianSpla
   const turn = new THREE.Quaternion();
   const X = new THREE.Vector3(1, 0, 0);
   const Y = new THREE.Vector3(0, 1, 0);
-  for (let k = 0; k < extra; k++) {
-    const at = scan.count + k;
+  return appendSplats(scan, DROPS + SPRAY, (k) => {
     const spray = k >= DROPS;
     let degrees = 0;
     let foot = 0;
@@ -282,23 +270,18 @@ function withFallingSplats(scan: GaussianSplatScene, crest: Crest): GaussianSpla
     const y = crest.y - drop;
     const angle = (degrees * Math.PI) / 180;
     const r = faceRadius(crest, y) - STANDOFF;
-    positions.set([crest.center[0] + Math.sin(angle) * r, y, crest.center[1] - Math.cos(angle) * r], at * 3);
+    const position = [crest.center[0] + Math.sin(angle) * r, y, crest.center[1] - Math.cos(angle) * r];
     lean.setFromAxisAngle(X, Math.atan(crest.batter));
     turn.setFromAxisAngle(Y, -angle).multiply(lean);
-    rotations.set([turn.x, turn.y, turn.z, turn.w], at * 4);
+    const rotation = [turn.x, turn.y, turn.z, turn.w];
     if (spray) {
       const size = 0.05 + random() * 0.07;
-      scales.set([size, size, size], at * 3);
-      colors.set([0.93, 0.96, 0.98], at * 3);
-      opacities[at] = 0.07;
-    } else {
-      // Streaks stretch as the water speeds up.
-      const run = Math.min(1, drop / 0.7);
-      scales.set([0.0035 + random() * 0.009, 0.03 + run * (0.04 + random() * 0.07), 0.004], at * 3);
-      const white = 0.74 + random() * 0.26;
-      colors.set([white * 0.96, white * 0.985, white], at * 3);
-      opacities[at] = 0.3 + random() * 0.4;
+      return { position, rotation, scale: [size, size, size], color: [0.93, 0.96, 0.98], opacity: 0.07 };
     }
-  }
-  return { ...scan, count, positions, scales, rotations, colors, opacities };
+    // Streaks stretch as the water speeds up.
+    const run = Math.min(1, drop / 0.7);
+    const scale = [0.0035 + random() * 0.009, 0.03 + run * (0.04 + random() * 0.07), 0.004];
+    const white = 0.74 + random() * 0.26;
+    return { position, rotation, scale, color: [white * 0.96, white * 0.985, white], opacity: 0.3 + random() * 0.4 };
+  });
 }

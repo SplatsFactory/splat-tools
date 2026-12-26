@@ -51,6 +51,17 @@ describe('buildBedMap', () => {
     expect(bedAt(room, L.table.center[0], L.table.center[2])).toBeGreaterThan(0.6);
   });
 
+  it('rounds water off where it stands free and keeps it up against walls', () => {
+    // The Atelier has walls at the back and is open at the front.
+    const middle = Math.floor(room.nx / 2);
+    const front = room.rim[(room.nz - 2) * room.nx + middle];
+    let wall = 0;
+    while (bedAt(room, 0, room.z0 + (wall + 0.5) * room.dx) > 0.8) wall++;
+    expect(front).toBeLessThan(0.2);
+    expect(room.rim[(wall + 2) * room.nx + middle]).toBeGreaterThan(0.9);
+    expect(room.rim[Math.floor(room.nz / 2) * room.nx + middle]).toBe(1);
+  });
+
   it('needs less water than an empty room of the same size', () => {
     const area = room.nx * room.nz * room.dx * room.dx;
     const volume = volumeAtLevel(room, room.floorY + 0.3);

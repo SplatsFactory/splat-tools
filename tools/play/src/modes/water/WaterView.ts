@@ -34,7 +34,7 @@ import {
 import { WebGPUSplatMesh, type WebGPUSplatOptions } from '../../splat/WebGPUSplatMesh';
 import type { GaussianSplatScene } from '../../splat/types';
 import { MAX_BALLS } from './waterWgsl';
-import type { Falls } from './Falls';
+import type { MovingWater } from './movingWater';
 import type { WaterSim } from './WaterSim';
 import { WATER_PASS, WaterShading, createSurfaceColor } from './waterShading';
 
@@ -49,9 +49,11 @@ export interface WaterLook {
   readonly ripples: number;
   readonly gravity: number;
   readonly mirrorReach: number;
+  /** Height above the water that the view into it still draws. */
+  readonly overlap?: number;
   /** Outline of water that goes on past the simulated part. */
   readonly shore?: readonly (readonly [number, number])[];
-  readonly falls?: Falls;
+  readonly moving?: MovingWater;
   readonly arch?: readonly [number, number, number];
   /** Splats in the mirror image, from the front of the scene's list. A rippled lake needs few. */
   readonly mirrorSplats?: number;
@@ -110,7 +112,7 @@ export class WaterView {
 
   constructor(sceneData: GaussianSplatScene, sim: WaterSim, look: WaterLook, options: WebGPUSplatOptions = {}) {
     this.shading = new WaterShading(sim.surfaceMap, sim.causticMap);
-    this.shading.splats.place = look.falls ? (splat) => look.falls!.place(splat) : undefined;
+    this.shading.splats.place = look.moving ? (splat) => look.moving!.place(splat) : undefined;
     this.splats = new WebGPUSplatMesh(sceneData, { ...options, shading: this.shading.splats });
     this.mirrorSplats = new WebGPUSplatMesh(firstSplats(sceneData, look.mirrorSplats), { ...options, shading: this.shading.splats });
     this.mirrorSplats.mesh.visible = false;
@@ -155,6 +157,7 @@ export class WaterView {
     shading.ripples.value = look.ripples;
     shading.gravity.value = look.gravity;
     shading.mirrorReach.value = look.mirrorReach;
+    shading.overlap.value = look.overlap ?? 0.05;
     this.surfaceColor.sky.value.set(...look.sky);
     shading.arch.value.set(...(look.arch ?? [0, 0, 0]));
     this.skirt.visible = this.skirtOn = look.shore !== undefined;
@@ -165,7 +168,7 @@ export class WaterView {
     }
     if (sceneData) {
       // Read when the material is built, so it has to be in place before the scene.
-      shading.splats.place = look.falls ? (splat) => look.falls!.place(splat) : undefined;
+      shading.splats.place = look.moving ? (splat) => look.moving!.place(splat) : undefined;
       this.splats.setScene(sceneData);
       this.mirrorSplats.setScene(firstSplats(sceneData, look.mirrorSplats));
     }

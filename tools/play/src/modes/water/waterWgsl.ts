@@ -16,7 +16,7 @@ struct Params {
   sun: vec4<f32>,      // unit vector toward the sun, floor height
   caustic: vec4<u32>,  // map size x, z, photons x, z
   photon: vec4<f32>,   // map texel size, photon spacing, margin, breeze clock
-  open: vec4<f32>,     // cells along the border that swallow waves, breeze strength, unused, unused
+  open: vec4<f32>,     // cells along the border that swallow waves, breeze strength, inflow in cubic meters per second, 1 on sloping ground
 }
 struct Ball {
   pos: vec4<f32>,      // center, radius
@@ -26,7 +26,7 @@ struct Ball {
 }
 @group(0) @binding(0) var<uniform> P: Params;
 fn at(x: u32, z: u32) -> u32 { return z * P.grid.x + x; }
-/** Beds hold: height, kind (1 solid, 0 open, -1 drain), rim (0 where the water area ends). */
+/** Beds hold: height, kind (1 solid, 0 open, -1 drain), rim (0 where the water area ends), feed. */
 fn drains(kind: f32) -> bool { return kind < -0.5; }
 /** 1 on the border of open water, 0 further in than it swallows waves. */
 fn border(x: u32, z: u32) -> f32 {
@@ -37,6 +37,15 @@ fn border(x: u32, z: u32) -> f32 {
 }
 fn cellCenter(x: u32, z: u32) -> vec2<f32> {
   return P.domain.xy + (vec2<f32>(f32(x), f32(z)) + 0.5) * P.domain.z;
+}
+/** Falling water lands in lumps: here and there, now and then, adding up to an even rain. */
+fn drumming(cell: vec2<u32>, rate: f32) -> f32 {
+  if (rate <= 0.0) { return 0.0; }
+  let spot = vec2<f32>(cell / 5u);
+  let beat = P.photon.w * 14.0 + fract(sin(dot(spot, vec2<f32>(12.9898, 78.233))) * 43758.5453) * 9.0;
+  let roll = fract(sin(dot(spot, vec2<f32>(39.346, 11.135)) + floor(beat) * 7.13) * 24634.6345);
+  let inside = (vec2<f32>(cell % 5u) - 2.0) / 2.5;
+  return select(0.0, rate * exp(-dot(inside, inside) * 2.0) * (1.0 - fract(beat)), roll > 0.82);
 }
 /** Height of the part of a ball's column that is under water. */
 fn sunkColumn(ball: vec4<f32>, p: vec2<f32>, floorY: f32, surfaceY: f32) -> f32 {
@@ -80,6 +89,7 @@ fn displace(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var b = 0u; b < P.grid.z; b++) { sum += sunkColumn(balls[b].pos, p, bed[c].x, seen[c].x); }
     let d = (p - P.touch.xy) / max(P.touch.z, 0.001);
     sum += P.touch.w * exp(-dot(d, d) * 2.0);
+    sum += drumming(id.xy, bed[c].w * P.open.z) * 0.35;
   }
   pushed[c] = mix(pushed[c], sum, 1.0 - exp(-P.level.w * 45.0));
 }
@@ -183,6 +193,8 @@ fn move_water(@builtin(global_invocation_id) id: vec3<u32>) {
     d = 0.0;
   }
   if (bed[c].x < 40.0) { d = mix(d, max(0.0, P.level.x - bed[c].x), border(id.x, id.y) * min(1.0, 8.0 * dt)); }
+  let feed = bed[c].w;
+  if (feed > 0.0) { d += feed * P.open.z * dt; } else { d *= exp(feed * dt); }
   next[c] = select(d, 0.0, drains(bed[c].y));
 }
 `;
@@ -536,7 +548,9 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
   // Anything that sticks out of the water is seen as the floor it stands on: looking through the
   // water at its foot, the coarse height map would otherwise bend the view up its side.
   var floorY = bedNear(P.domain.xy + (vec2<f32>(id.xy) + 0.5) * P.photon.x);
-  floorY = mix(floorY, P.sun.w, smoothstep(P.level.x - 0.06, P.level.x, floorY) * step(P.sun.w + 0.08, P.level.x));
+  if (P.open.w < 0.5) {
+    floorY = mix(floorY, P.sun.w, smoothstep(P.level.x - 0.06, P.level.x, floorY) * step(P.sun.w + 0.08, P.level.x));
+  }
   textureStore(causticMap, vec2<i32>(x, z), vec4<f32>(sum / (16.0 * UNIT * perTexel), floorY, 0.0, 1.0));
 }
 `;

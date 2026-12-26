@@ -10,7 +10,10 @@ import { MAX_BALLS } from './waterWgsl';
 import { GRAVITY, WaterSim, type BallKind } from './WaterSim';
 import { WaterView, outdoorBackdrop, type BackdropScene, type WaterLook } from './WaterView';
 import { Falls } from './Falls';
+import type { MovingWater } from './movingWater';
 import { buildShoreBed } from './shoreBed';
+import { Spring } from './Spring';
+import { buildSpringBed, traceRun } from './springRun';
 import {
   WATER_SCENES,
   customWaterSetup,
@@ -30,10 +33,13 @@ const LEVEL_STEPS = 96;
 const POUR_SPEED = 0.32;
 /** Upright scans cover their floor 0.39 to 3.2 times, ones tilted 8° or more at most 0.15. */
 const MIN_FLOOR_COVER = 0.25;
+/** Ways water can take down a spring. */
+const SPRING_PATHS = 1_600;
+const SPRING_CELLS = 320;
 /** Seconds the drain stays open after the depth is lowered. */
 const DRAIN_SECONDS = 4;
 
-type SharedLook = Omit<WaterLook, 'sky' | 'shore' | 'falls'>;
+type SharedLook = Omit<WaterLook, 'sky' | 'shore' | 'moving'>;
 
 const ROOM_LOOK: SharedLook = {
   absorb: [0.55, 0.13, 0.08],
@@ -43,6 +49,7 @@ const ROOM_LOOK: SharedLook = {
   gravity: GRAVITY,
   mirrorReach: 1.6
 };
+const SPRING_LOOK: SharedLook = { ...ROOM_LOOK, absorb: [1.5, 0.7, 0.9], tint: [0.03, 0.06, 0.05], mirrorReach: 1.2, mirrorSplats: 260_000, overlap: 0.2 };
 const LAKE_LOOK: Omit<SharedLook, 'gravity'> = {
   absorb: [9, 4, 5],
   tint: [0.012, 0.05, 0.04],
@@ -86,7 +93,8 @@ export async function createWaterMode(host: PlayModeHost): Promise<PlayModeContr
   if (host.isCancelled()) return createCancelledController('water', 'Water');
 
   let setup: WaterSetup = first;
-  let falls: Falls | null = null;
+  let moving: MovingWater | null = null;
+  let spring: Spring | null = null;
   /** Counts scene changes, so a slow download cannot replace a newer choice. */
   let changes = 0;
   let sim: WaterSim;
@@ -125,6 +133,12 @@ export async function createWaterMode(host: PlayModeHost): Promise<PlayModeContr
       depth = setup.depth;
       sim.fill(sim.bed.floorY + depth);
       poured = table.volumeFor(sim.bed.floorY + depth);
+    } else if (setup.spring) {
+      // The hollow holds a little water already. The tap opens on a dry ledge.
+      depth = setup.depth;
+      sim.fill(setup.spring.shape.pool.start);
+      spring?.clear();
+      poured = 0;
     } else {
       sim.clear();
       poured = 0;
@@ -138,16 +152,28 @@ export async function createWaterMode(host: PlayModeHost): Promise<PlayModeContr
     changes++;
     setup = next;
     depth = next.depth;
-    host.setStatus(next.lake ? `Filling ${next.name}…` : `Finding the floor in ${next.name}…`);
+    host.setStatus(next.lake || next.spring ? `Filling ${next.name}…` : `Finding the floor in ${next.name}…`);
     const { lake } = next;
+    const source = next.spring;
     const gravity = gravityFor(next);
-    const bed = lake ? buildShoreBed(lake, CELLS) : buildBedMap(next.scene, { cells: CELLS });
-    const old = { sim: sim as WaterSim | undefined, falls };
-    sim = new WaterSim(renderer, device, bed, lake ? { gravity, openBorder: 0.7, breeze: 0, ballScale: 0.45 } : {});
+    const paths = source ? traceRun(source.shape, source.beds, SPRING_PATHS) : [];
+    const bed = lake
+      ? buildShoreBed(lake, CELLS)
+      : source
+        ? buildSpringBed(source.shape, source.beds, paths, SPRING_CELLS)
+        : buildBedMap(next.scene, { cells: CELLS });
+    const old = { sim: sim as WaterSim | undefined, moving };
+    sim = new WaterSim(
+      renderer,
+      device,
+      bed,
+      lake ? { gravity, openBorder: 0.7, breeze: 0, ballScale: 0.45 } : source ? { breeze: 0.4, ballScale: 0.4 } : {}
+    );
     sim.lightsBed = !lake;
-    falls = lake?.crest ? new Falls(renderer, device, sim, next.scene, lake.crest, gravity) : null;
+    spring = source ? new Spring(next.scene, paths) : null;
+    moving = spring ?? (lake?.crest ? new Falls(renderer, device, sim, next.scene, lake.crest, gravity) : null);
     table = levelTable(bed, 1.4);
-    if (lake) {
+    if (lake || source) {
       sim.hose = [...(next.dropAt ?? [0, 0]), 0.35];
       floorFound = true;
     } else {
@@ -159,9 +185,11 @@ export async function createWaterMode(host: PlayModeHost): Promise<PlayModeContr
       floorFound = levelFloorCover(next.scene, bed) >= MIN_FLOOR_COVER;
     }
     const look: WaterLook = lake
-      ? { ...LAKE_LOOK, sky: next.sky, gravity, shore: lake.shore, falls: falls ?? undefined, arch: lake.crest && [...lake.crest.center, lake.crest.radius] }
-      : { ...ROOM_LOOK, sky: next.sky };
-    const drawn = falls?.scene ?? next.scene;
+      ? { ...LAKE_LOOK, sky: next.sky, gravity, shore: lake.shore, moving: moving ?? undefined, arch: lake.crest && [...lake.crest.center, lake.crest.radius] }
+      : source
+        ? { ...SPRING_LOOK, sky: next.sky, moving: moving ?? undefined }
+        : { ...ROOM_LOOK, sky: next.sky };
+    const drawn = moving?.scene ?? next.scene;
     if (view) {
       view.use(sim, look, drawn);
     } else {
@@ -174,7 +202,7 @@ export async function createWaterMode(host: PlayModeHost): Promise<PlayModeContr
       group.add(view.group);
     }
     old.sim?.dispose();
-    old.falls?.dispose();
+    old.moving?.dispose();
     renderer.toneMappingExposure = plainExposure * (next.exposure ?? 1);
     (scene as BackdropScene).backgroundNode = next.outdoors ? outdoorBackdrop(next.sky) : null;
     applySun();
@@ -224,7 +252,7 @@ export async function createWaterMode(host: PlayModeHost): Promise<PlayModeContr
     depthInput.min = String(setup.depths[0]);
     depthInput.max = String(setup.depths[1]);
     depthInput.value = String(depth);
-    find('[data-depth-label]').textContent = setup.lake ? 'Lake level' : 'Depth';
+    find('[data-depth-label]').textContent = setup.lake ? 'Lake level' : setup.spring ? 'Flow' : 'Depth';
     find('[data-action="caustics"]').hidden = setup.lake !== undefined;
     sunInput.value = String(sunDeg);
     find('[data-action="caustics"]').classList.toggle('active', caustics);
@@ -234,7 +262,7 @@ export async function createWaterMode(host: PlayModeHost): Promise<PlayModeContr
     pause.textContent = paused ? 'Resume' : 'Pause';
   };
 
-  const stillLevel = () => table.levelFor(poured);
+  const stillLevel = () => (setup.spring ? setup.spring.shape.pool.level : table.levelFor(poured));
 
   const lakeStatus = () => {
     const over = (stillLevel() - (setup.lake?.crest?.y ?? 0)) * setup.metersPerUnit;
@@ -252,7 +280,7 @@ export async function createWaterMode(host: PlayModeHost): Promise<PlayModeContr
         const away = 0.25 + 0.16 * Math.sqrt(slot + k);
         const tx = sim.hose[0] + Math.cos(turn) * away;
         const tz = sim.hose[1] + Math.sin(turn) * away;
-        if (bedAt(sim.bed, tx, tz) < sim.bed.floorY + 0.1) {
+        if (bedAt(sim.bed, tx, tz) < (setup.spring ? stillLevel() : sim.bed.floorY + 0.1)) {
           x = tx;
           z = tz;
           break;
@@ -269,6 +297,10 @@ export async function createWaterMode(host: PlayModeHost): Promise<PlayModeContr
   };
 
   const setDepth = (value: number) => {
+    if (setup.spring) {
+      depth = Math.min(1, Math.max(0, value));
+      return;
+    }
     const before = table.volumeFor(sim.bed.floorY + depth);
     depth = Math.min(1.2, Math.max(0, value));
     const wanted = table.volumeFor(sim.bed.floorY + depth);
@@ -383,9 +415,13 @@ export async function createWaterMode(host: PlayModeHost): Promise<PlayModeContr
       // Below 30 fps the water slows down instead of taking steps too long to stay stable.
       const seconds = paused ? 0 : Math.min(dt, 1 / 30);
       clock += seconds;
-      const wanted = table.volumeFor(sim.bed.floorY + depth);
+      const wanted = setup.spring ? 0 : table.volumeFor(sim.bed.floorY + depth);
       const pouring = floorFound && poured < wanted - 1e-6;
-      if (setup.lake) {
+      if (spring && setup.spring) {
+        sim.hoseRate = 0;
+        spring.open = depth;
+        sim.inflow = (spring.openedAt(spring.travel) * setup.spring.shape.litersPerSecond) / 1000;
+      } else if (setup.lake) {
         // The river upstream keeps a lake at its level, so it refills all over rather than from a hose.
         sim.hoseRate = 0;
         poured = wanted;
@@ -401,8 +437,8 @@ export async function createWaterMode(host: PlayModeHost): Promise<PlayModeContr
       sim.targetLevel = level;
       // The water levels out by itself. This only cancels rounding, except while draining.
       drainSeconds = Math.max(0, drainSeconds - seconds);
-      sim.pullUp = pouring ? 0 : setup.lake ? 0.25 : 0.08;
-      sim.pullDown = pouring ? 0 : drainSeconds > 0 ? 1.2 : 0.08;
+      sim.pullUp = pouring || spring ? 0 : setup.lake ? 0.25 : 0.08;
+      sim.pullDown = pouring || spring ? 0 : drainSeconds > 0 ? 1.2 : 0.08;
       if (touchSeconds <= 0) sim.touch[3] = 0;
       else touchSeconds -= seconds;
 
@@ -414,7 +450,7 @@ export async function createWaterMode(host: PlayModeHost): Promise<PlayModeContr
 
       const encoder = device.createCommandEncoder({ label: 'play-water' });
       sim.encode(encoder, seconds, runtime.gpuTimer?.writes('water'));
-      falls?.encode(encoder, seconds);
+      moving?.encode(encoder, seconds);
       device.queue.submit([encoder.finish()]);
       view.render(renderer, scene, camera, width, height, sim.ballCount);
     },
@@ -432,9 +468,11 @@ export async function createWaterMode(host: PlayModeHost): Promise<PlayModeContr
       `${(setup.scene.count / 1000).toFixed(0)}k splats`,
       setup.lake
         ? lakeStatus()
-        : floorFound
-          ? `${poured.toFixed(1)} m³`
-          : 'No level floor found. Water needs a scan that stands upright.',
+        : setup.spring
+          ? `${(depth * setup.spring.shape.litersPerSecond).toFixed(1)} liters a second`
+          : floorFound
+            ? `${poured.toFixed(1)} m³`
+            : 'No level floor found. Water needs a scan that stands upright.',
       `${sim.bed.nx}×${sim.bed.nz} grid`,
       ...(sim.ballCount > 0 ? [`${sim.ballCount} ${sim.ballCount === 1 ? 'ball' : 'balls'}`] : [])
     ],
@@ -516,7 +554,7 @@ export async function createWaterMode(host: PlayModeHost): Promise<PlayModeContr
       renderer.toneMappingExposure = plainExposure;
       (scene as BackdropScene).backgroundNode = null;
       view?.dispose();
-      falls?.dispose();
+      moving?.dispose();
       sim.dispose();
       hudContainer.innerHTML = '';
     }

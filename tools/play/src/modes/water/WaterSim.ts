@@ -67,6 +67,8 @@ export class WaterSim {
   /** Depth added per second under the hose; 0 is off. */
   hoseRate = 0;
   hose: [number, number, number] = [0, 0, 0.4];
+  /** Cubic meters per second arriving where the bed's `feed` says. */
+  inflow = 0;
   pullUp = 0;
   pullDown = 0;
   touch: [number, number, number, number] = [0, 0, 0.1, 0];
@@ -140,6 +142,7 @@ export class WaterSim {
       bedData[i * 4] = bed.bed[i];
       bedData[i * 4 + 1] = bed.sink?.[i] ? -1 : bed.solid[i];
       bedData[i * 4 + 2] = bed.rim[i];
+      bedData[i * 4 + 3] = bed.feed?.[i] ?? 0;
     }
     const own = (buffer: GPUBuffer) => {
       this.owned.push(buffer);
@@ -304,7 +307,7 @@ export class WaterSim {
     u.set([this.causticSize[0], this.causticSize[1], this.photonCount[0], this.photonCount[1]], 28);
     this.breezeClock += seconds;
     f.set([this.texel, this.photonSpacing, this.margin, this.breezeClock], 32);
-    f.set([this.openCells, this.breeze, 0, 0], 36);
+    f.set([this.openCells, this.breeze, this.inflow, this.bed.feed ? 1 : 0], 36);
     this.device.queue.writeBuffer(this.paramsBuffer, 0, this.params);
 
     if (seconds > 0 && this.ballCount > 0) {

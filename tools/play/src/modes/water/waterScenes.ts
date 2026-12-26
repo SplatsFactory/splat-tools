@@ -1,10 +1,12 @@
-import { getAtelierScene, getLakeSummitDamScene, getSr22Scene } from '../../splat/demoScenes';
+import { getAtelierScene, getDemoFile, getDemoScan, getSr22Scene } from '../../splat/demoScenes';
 import type { GaussianSplatScene } from '../../splat/types';
 import { DAM_LAKE, DAM_METERS_PER_UNIT } from './damScene';
 import type { LakeShape } from './shoreBed';
+import { parseSpringBeds, type SpringBeds, type SpringShape } from './springRun';
+import { CEDAR_SPRING } from './springScene';
 import { GRAVITY } from './WaterSim';
 
-export type WaterSceneKey = 'sr22' | 'atelier' | 'dam';
+export type WaterSceneKey = 'sr22' | 'atelier' | 'dam' | 'spring';
 
 type Triple = readonly [number, number, number];
 
@@ -13,7 +15,7 @@ export interface WaterSetup {
   readonly key: WaterSceneKey | 'custom';
   readonly name: string;
   readonly scene: GaussianSplatScene;
-  /** Water over the floor to begin with. */
+  /** Water over the floor to begin with. At a spring, how far the tap is open. */
   readonly depth: number;
   /** Ends of the depth slider. */
   readonly depths: readonly [number, number];
@@ -31,13 +33,16 @@ export interface WaterSetup {
   readonly metersPerUnit: number;
   /** A lake with a known outline. Without one the water floods whatever floor the scan has. */
   readonly lake?: LakeShape;
-  /** Where balls drop on a lake. */
+  /** A spring that runs over the scan's own stones. */
+  readonly spring?: { readonly shape: SpringShape; readonly beds: SpringBeds };
+  /** Where balls drop on a lake or at a spring. */
   readonly dropAt?: readonly [number, number];
 }
 
 export const WATER_SCENES: readonly { readonly key: WaterSceneKey; readonly label: string }[] = [
   { key: 'sr22', label: 'SR-22' },
   { key: 'dam', label: 'Lake Dam' },
+  { key: 'spring', label: 'Spring' },
   { key: 'atelier', label: 'Atelier' }
 ];
 
@@ -64,7 +69,7 @@ export async function loadWaterSetup(key: WaterSceneKey): Promise<WaterSetup | n
     };
   }
   if (key === 'dam') {
-    const scene = await getLakeSummitDamScene();
+    const scene = await getDemoScan('lake-summit-dam.splat', 'Lake Summit Dam');
     return (
       scene && {
         key,
@@ -85,6 +90,29 @@ export async function loadWaterSetup(key: WaterSceneKey): Promise<WaterSetup | n
         dropAt: [-0.3, -3.4]
       }
     );
+  }
+  if (key === 'spring') {
+    const [scene, heights] = await Promise.all([
+      getDemoScan('cedar-spring.splat', 'Cedar Mountain Spring'),
+      getDemoFile('cedar-spring.beds')
+    ]);
+    if (!scene || !heights) return null;
+    return {
+      key,
+      name: 'Cedar Mountain Spring',
+      scene,
+      depth: 0.3,
+      depths: [0, 1],
+      eye: [0.45, -1.2, 5.9],
+      target: [0.02, -1.72, 0.7],
+      far: 40,
+      maxDistance: 7,
+      sky: [0.34, 0.42, 0.34],
+      sunAzimuthDeg: 75,
+      metersPerUnit: 1,
+      spring: { shape: CEDAR_SPRING, beds: parseSpringBeds(heights, CEDAR_SPRING.grid) },
+      dropAt: [0.05, 1.75]
+    };
   }
   const scene = await getSr22Scene();
   return (

@@ -68,6 +68,8 @@ export class WaterShading {
   readonly gravity = uniform(9.81);
   /** Arch of a dam: center x, z and radius. Water stops there along a clean curve. 0 is no dam. */
   readonly arch = uniform(new THREE.Vector3());
+  /** How far above the water the view into it still draws. Rough ground pokes through a thin film. */
+  readonly overlap = uniform(0.05);
   /** Rough distance to whatever the water mirrors. */
   readonly mirrorReach = uniform(1.6);
 
@@ -170,7 +172,7 @@ export class WaterShading {
       const covered = wet.and(upstream).and(world.y.lessThan(s.x.sub(0.02))).and(world.y.greaterThan(bedY.sub(0.015)));
       // The view into the water keeps a little more than what is under it, so a shore a few
       // millimeters deep still has a floor to show.
-      const near = inside.and(s.y.greaterThan(0.01)).and(world.y.lessThan(s.x.add(0.05)));
+      const near = inside.and(s.y.greaterThan(0.01)).and(world.y.lessThan(s.x.add(this.overlap)));
       If(covered.and(isBelow.not()).or(isBelow.and(near.not())), () => {
         Discard();
       });

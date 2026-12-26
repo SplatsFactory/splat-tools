@@ -3,7 +3,6 @@ import { generateAtelierSplatStage } from './proceduralStage';
 import { DEFAULT_ATELIER_LAYOUT, type GaussianSplatScene } from './types';
 
 let cachedSr22Scene: GaussianSplatScene | null | undefined;
-let damScene: Promise<GaussianSplatScene | null> | undefined;
 let cachedAtelierScene: GaussianSplatScene | null = null;
 
 /** The SR-22 scan, or null when the demo file is not served. */
@@ -25,20 +24,33 @@ export async function getSr22Scene(): Promise<GaussianSplatScene | null> {
   return null;
 }
 
-/** Lake Summit Dam with its water taken out, or null when the file is not served. */
-export function getLakeSummitDamScene(): Promise<GaussianSplatScene | null> {
-  damScene ??= (async () => {
-    try {
-      const res = await fetch('/demos/lake-summit-dam.splat', { credentials: 'same-origin' });
+const demoFiles = new Map<string, Promise<ArrayBuffer | null>>();
+
+/** A file from the demo folder, or null when it is not served. Fetched once. */
+export function getDemoFile(name: string): Promise<ArrayBuffer | null> {
+  let file = demoFiles.get(name);
+  if (!file) {
+    file = fetch(`/demos/${name}`, { credentials: 'same-origin' })
       // A host without the file answers with its start page.
-      if (!res.ok || res.headers.get('content-type')?.includes('html')) return null;
-      return parseDotSplat(await res.arrayBuffer(), 'Lake Summit Dam', { normalize: false });
-    } catch {
-      damScene = undefined;
-      return null;
-    }
-  })();
-  return damScene;
+      .then((res) => (!res.ok || res.headers.get('content-type')?.includes('html') ? null : res.arrayBuffer()))
+      .catch(() => {
+        demoFiles.delete(name);
+        return null;
+      });
+    demoFiles.set(name, file);
+  }
+  return file;
+}
+
+const demoScans = new Map<string, GaussianSplatScene>();
+
+/** A scan from the demo folder, or null when it is not served. */
+export async function getDemoScan(file: string, name: string): Promise<GaussianSplatScene | null> {
+  const buffer = await getDemoFile(file);
+  if (!buffer) return null;
+  let scan = demoScans.get(file);
+  if (!scan) demoScans.set(file, (scan = parseDotSplat(buffer, name, { normalize: false })));
+  return scan;
 }
 
 export function getAtelierScene(): GaussianSplatScene {
