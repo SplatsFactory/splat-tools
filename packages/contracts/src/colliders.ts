@@ -64,7 +64,7 @@ export interface ColliderSceneRefV1 {
   /** Real meters per unit, for a scan that is not drawn at life size. Falling and waves need it. */
   metersPerUnit?: number;
   /**
-   * Turn from the scan file's own coordinates to the ones used here, for a scan that was leveled.
+   * Turn from the scan file's own coordinates to the ones used here, for a scan that was straightened.
    * Without one the scan is used the way the tools open it: turned half over around x.
    */
   rotation?: Quat4;

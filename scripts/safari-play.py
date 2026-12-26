@@ -93,7 +93,7 @@ try:
                 wait_for("document.body.innerText.includes('1 ball ')")
             if '--pictures' in sys.argv:
                 rpc('tools/call',dict(name='screenshot',arguments={'savePath':'/tmp/nedo-'+name+'.png'}))
-        js("document.querySelector('[data-route=colliders]').click()")
+        js("document.querySelector('[data-route=physics]').click()")
         wait_for("document.body.innerText.includes('triangles')")
         click('Box')
         click('Undo')

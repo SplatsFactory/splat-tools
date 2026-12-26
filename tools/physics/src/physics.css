@@ -8,6 +8,13 @@
 .ph-view > .ph-marks {
   pointer-events: none;
 }
+/* Level lines to straighten a scan by. */
+.ph-lines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(#ffffff73 0 1px, transparent 1px 12.5%);
+}
 .ph-studio section,
 .ph-group,
 .ph-list {

@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { WebGPURenderer } from 'three/webgpu';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import type { Quat4 } from '@splat-tools/contracts';
+import type { Quat4, Vec3 } from '@splat-tools/contracts';
 import { turnPoint, type ScanExtent } from '@splat-tools/io';
 import { railInset } from '@splat-tools/ui';
 import { selectAntialias } from '../../play/src/runtime/antialias';
@@ -26,6 +26,8 @@ export class Stage {
 
   private splats: WebGPUSplatMesh | null = null;
   private outdoors = false;
+  /** Where the camera stood, seen from the spot in view, before `tryTurn` moved it. */
+  private straight: T.Vector3 | null = null;
   private long = 10;
   private until = 0;
   private last = 0;
@@ -118,9 +120,32 @@ export class Stage {
     this.wake();
   }
 
-  /** Keeps looking at the same spot of a scan that was turned. */
+  /** The level direction one looks in. */
+  get ahead(): Vec3 {
+    this.camera.updateMatrixWorld();
+    const right = new T.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+    const size = Math.hypot(right.x, right.z) || 1;
+    return [right.z / size, 0, -right.x / size];
+  }
+
+  /** Shows how the scan would look turned about the spot in view, by moving the camera instead. */
+  tryTurn(by: Quat4 | null): void {
+    const { position, up } = this.camera;
+    this.straight ??= position.clone().sub(this.orbit.target);
+    const back: Quat4 = by ? [-by[0], -by[1], -by[2], by[3]] : [0, 0, 0, 1];
+    position.fromArray(turnPoint(back, this.straight.toArray())).add(this.orbit.target);
+    up.fromArray(turnPoint(back, [0, 1, 0]));
+    if (!by) this.straight = null;
+    this.orbit.update();
+    this.wake();
+  }
+
+  /** Keeps the same spot in view, from the same side, when the scan is turned. */
   turnView(by: Quat4): void {
-    for (const p of [this.camera.position, this.orbit.target]) p.fromArray(turnPoint(by, p.toArray()));
+    const { target } = this.orbit;
+    const from = this.camera.position.clone().sub(target);
+    target.fromArray(turnPoint(by, target.toArray()));
+    this.camera.position.copy(target).add(from);
     this.orbit.update();
     this.wake();
   }

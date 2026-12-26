@@ -285,7 +285,7 @@ export function moveOutlinePoint(body: WaterBodyV1, index: number, to: Point2): 
   const next = { ...body, outline };
   if (body.spill) {
     const line = body.spill.line.map((p): Vec3 => (Math.hypot(p[0] - fx, p[2] - fz) < 1e-6 ? [to[0], p[1], to[1]] : p));
-    next.spill = { ...body.spill, line };
+    next.spill = moveSpill(body.spill, line);
   }
   return next;
 }

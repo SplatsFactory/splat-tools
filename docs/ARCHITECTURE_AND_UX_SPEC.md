@@ -66,7 +66,7 @@ splat-tools/
 │   ├── inspect/                  # @splat-tools/inspect — /inspect (zero-WebGL lazy chunk)
 │   │   └── ui.ts                 # Instant PLY/SOG header, SH degree, bounds & opacity audit
 │   ├── sky/                      # /sky — Fix Sky dome + floater prune (lazy chunk)
-│   ├── colliders/                # /colliders — collision shell editor (lazy chunk)
+│   ├── physics/                  # /physics — solids and water for a scan (lazy chunk)
 │   └── play/                     # /play — WebGPU Stage, Cloth, Squish and Water (lazy chunk)
 └── apps/
     └── hub/                      # tools.monroes.space thin shell (~20 KB raw / <8 KB gz)
@@ -88,7 +88,7 @@ splat-tools/
 
 ### Shell, Chrome & File Tray
 
-Every tool route fills the viewport under a 44 px bar. Tools appear in workflow order: Inspect, Merge, Sky, Colliders, Flight, Play.
+Every tool route fills the viewport under a 44 px bar. Tools appear in workflow order: Inspect, Merge, Sky, Physics, Flight, Play.
 
 **Chrome classes (`packages/ui/src/chrome.css`).** A tool root is `.ui.ui-stage`. Inside it:
 
@@ -103,7 +103,7 @@ Every tool route fills the viewport under a 44 px bar. Tools appear in workflow 
 
 Below 760 px the view stacks above the rail and the HUD becomes one swipeable row. Labels name the function only; tools carry no explanatory copy.
 
-**File Tray.** The bar's Tray button shows the file count and opens a popover listing each file with its kind, size, a remove button and "Open in" links for the tools that accept that kind (`TRAY_TARGETS` in `trayKinds.ts`). Adding a file from any tool or by dropping it anywhere on the page opens the popover briefly with only the new file, so a save in `/colliders` offers Play and Flight in place. Files are identified by name and size, newest first, and live only in page memory.
+**File Tray.** The bar's Tray button shows the file count and opens a popover listing each file with its kind, size, a remove button and "Open in" links for the tools that accept that kind (`TRAY_TARGETS` in `trayKinds.ts`). Adding a file from any tool or by dropping it anywhere on the page opens the popover briefly with only the new file, so a save in `/physics` offers Play and Flight in place. Files are identified by name and size, newest first, and live only in page memory.
 
 **Handoff.** "Open in" moves the file to the front of the tray, navigates, and passes it to the target tool through `host.takeHandoff()`. The tool loads it on mount; the handoff is consumed once and dropped if the user navigates elsewhere.
 
@@ -132,6 +132,14 @@ The static pipeline also runs on the WebGL2 fallback. Its draw order follows the
 - **Lake Dam** (`shoreBed.ts`, `damScene.ts`): a lake with a traced shoreline whose bed ends in the dam's curved crest. What the simulation sends over the crest feeds the falls. The scene is 0.06 of life size, so gravity is too.
 - **Spring** (`springRun.ts`, `springScene.ts`): 1,600 drops are followed from the pipe over height maps of the scan's stones. Their paths carry the splats, and where they land feeds the pool. Past the pool the ground soaks the water up.
 - The water that was scanned is taken out of both scene files, apart from a few thin dribbles at the spring. The files are not in the repo. The dam loads from `assets.monroes.space`, which lets `tools.monroes.space` and `localhost:8080` read it. The spring still needs work, so it only shows in a local build that has its files in `apps/hub/public/demos`.
+
+**Physics.** `tools/physics` edits what a scan is made of: solids and water, saved together in `colliders.json` (`packages/contracts/src/colliders.ts`, `water.ts`).
+
+- **Solid.** `scanShell.ts` in `packages/io` builds the shell over the whole scan rather than one block around its middle. Shapes and patches are added by hand.
+- **Straighten.** Scans rarely stand upright, and water needs them to. One slider rolls the scan as it is seen, against level lines, so two sides at right angles are enough. Leveling by clicking three spots was tried and dropped: clicks fall through dark spots onto the mirror image below. The file keeps the turn as `scene.rotation`, from the scan file's own coordinates to those of everything else in the document. Play and Flight turn the scan the same way when they open the file.
+- **Water.** `findShore` spreads out from one click until it meets the bank, and marks where the ground drops away as the spill edge. It cannot always tell a drop from a place where the scan ends, so every mark can be dragged, drawn over or deleted. `clearWater` takes the scanned water out when the file is opened. The scan itself is never changed.
+- **Try** and `/play?mode=water` run the same `WaterRun` from the same file (`modes/water/fileWater.ts`), one body of water at a time.
+- Waves only stay steady while they cross less than a cell per step. `WaterSim.ts` therefore shortens time in small pools, and lets heaped water carry waves only up to `WAVE_HEAP`.
 
 **Timings.** Both tools collect frame, CPU, sort and GPU pass times (`runtime/framePerf.ts`).
 

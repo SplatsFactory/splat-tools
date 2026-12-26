@@ -28,10 +28,8 @@ import {
   simplifyLine,
   spillOf,
   startWater,
-  tiltOf,
   turnBoth,
-  turnUpright,
-  upOver,
+  turnAbout,
   withOutline,
   withSpill,
   type Point2,
@@ -130,9 +128,8 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
   let step: Step = 'Solid';
   let selected = '';
   let surface: Surface = 'Wire';
-  /** Spots clicked so far, for a patch or to level the scan. */
+  /** Spots clicked so far for a patch. */
   let corners: Vec3[] | null = null;
-  let leveling = false;
   let flight: FlightDocumentV1 | undefined;
   let waterId = '';
   let mark: Mark | null = 'Outline';
@@ -253,8 +250,9 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
     panel.slide('detail', settings.detail, lengthText((shape.long / settings.detail) * metersPerUnit));
     panel.slide('fill', settings.fill, lengthText(shape.long * settings.fill * metersPerUnit));
     for (const s of SURFACES) panel.press(s, s === surface);
-    panel.press('Patch', corners !== null && !leveling);
-    panel.press('Level', corners !== null && leveling);
+    panel.press('Patch', corners !== null);
+    // Water marks belong to the scan as it stands.
+    panel.get<HTMLInputElement>('[data-key=straighten]').disabled = now().water.length > 0;
     const { mode } = solid.gizmo;
     panel.press('Move', mode === 'translate');
     panel.press('Rotate', mode === 'rotate');
@@ -272,7 +270,7 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
     }
     solid.show(true);
     solid.sync({ entries, selected, surface, corners, tooClose });
-    if (corners) panel.say(leveling ? `Click three spots at the same height · ${corners.length + 1} / 3` : `Patch · Point ${corners.length + 1} / 3`);
+    if (corners) panel.say(`Patch · Point ${corners.length + 1} / 3`);
     else panel.say([note, `${triangles.toLocaleString()} triangles`].filter(Boolean).join(' · '));
   }
 
@@ -540,22 +538,22 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
       schema: { type: 'object', properties: { document: { type: 'object' } }, required: ['document'] },
       run: (a) => openSaved(a.document)
     },
-    level: {
-      about: 'Turns the scan so that three points lie at one height. Water needs that',
-      schema: { type: 'object', properties: { points: { type: 'array', items: { type: 'array' }, minItems: 3, maxItems: 3 } }, required: ['points'] },
+    straighten: {
+      about: 'Turns a scan that leans, clockwise for someone who looks along `ahead`. Water needs a scan that stands level',
+      schema: {
+        type: 'object',
+        properties: { degrees: { type: 'number', minimum: -180, maximum: 180 }, ahead: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 } },
+        required: ['degrees']
+      },
       run: (a) => {
-        if (!Array.isArray(a.points) || a.points.length !== 3) throw new Error('Expected three points');
         const { entries, water, turn } = history.current;
-        if (water.length > 0) throw new Error('Level the scan before adding water');
-        const [p, q, r] = a.points.map(point3);
-        const up = upOver([p, q, r], stage.camera.position.toArray());
-        if (!up) throw new Error('Click three spots that are not in one line');
-        const by = turnUpright(up);
-        const tilt = tiltOf(up);
-        note = `Leveled by ${tilt.toFixed(1)}°`;
+        if (water.length > 0) throw new Error('Straighten the scan before adding water');
+        const ahead = a.ahead === undefined ? stage.ahead : point3(a.ahead);
+        const size = Math.hypot(...ahead);
+        if (!(size > 0)) throw new Error('Expected a direction');
+        const by = turnAbout(ahead.map((v) => v / size) as Vec3, (finite(a.degrees, 'degrees', -180, 180) * Math.PI) / 180);
         stage.turnView(by);
         commit({ turn: turnBoth(by, turn), entries: entries.map((e) => turnEntry(e, by)) });
-        return { tilt };
       }
     },
     setShell: {
@@ -657,7 +655,7 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
         adding = false;
         mark = 'Outline';
         const leans = !found && need().file !== undefined && sameTurn(history.current.turn, UPRIGHT);
-        note = found ? '' : `No open water there. Started a pool${leans ? '. If the scan leans, Level it under Solid' : ''}`;
+        note = found ? '' : `No open water there. Started a pool${leans ? '. If the scan leans, straighten it under Solid' : ''}`;
         commit({ water: [...water, made] });
         return { id, found };
       }
@@ -878,9 +876,8 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
     mark = mark === next ? null : next;
     refresh();
   };
-  const pickThree = (level: boolean) => {
-    corners = corners && leveling === level ? null : [];
-    leveling = level;
+  const pickThree = () => {
+    corners = corners ? null : [];
     note = '';
     refresh();
   };
@@ -916,8 +913,7 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
     'Spill edge': () => pickMark('Spill edge'),
     Source: () => pickMark('Source'),
     // Under Solid it closes holes in the shell, under Water it marks dry stone.
-    Patch: () => (step === 'Water' ? pickMark('Patch') : pickThree(false)),
-    Level: () => pickThree(true),
+    Patch: () => (step === 'Water' ? pickMark('Patch') : pickThree()),
     'Delete mark': () => run('removeMark', { mark: mark ?? 'Outline' }),
     Keep: () => run('setWater', { scanned: 'keep' }),
     Remove: () => run('setWater', { scanned: 'remove' }),
@@ -937,8 +933,24 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
   studio.addEventListener('click', onClick);
   select.onchange = () => run('select', { id: select.value });
 
+  const lines = panel.get('.ph-lines');
+  panel.slide('straighten', 0, '0.0°');
   /** What a slider shows while it moves, and the command it sends when it stops. */
   const sliders: Record<string, { live(v: number): void; done(v: number): void }> = {
+    straighten: {
+      live: (v) => {
+        lines.hidden = false;
+        panel.slide('straighten', v, `${v.toFixed(1)}°`);
+        stage.tryTurn(null);
+        stage.tryTurn(turnAbout(stage.ahead, (v * Math.PI) / 180));
+      },
+      done: (degrees) => {
+        lines.hidden = true;
+        stage.tryTurn(null);
+        panel.slide('straighten', 0, '0.0°');
+        if (degrees !== 0) run('straighten', { degrees });
+      }
+    },
     detail: {
       live: (v) => panel.slide('detail', v, lengthText((need().shape.long / v) * now().metersPerUnit)),
       done: (v) => run('setShell', { detail: v })
@@ -1008,7 +1020,7 @@ export function mountPhysics(root: HTMLElement, host: Host): () => void {
     const points = corners;
     corners = null;
     refresh();
-    run(leveling ? 'level' : 'addPatch', { points });
+    run('addPatch', { points });
   });
   const onKey = (ev: KeyboardEvent) => {
     if (!(ev.metaKey || ev.ctrlKey) || ev.key.toLowerCase() !== 'z' || step === 'Try') return;

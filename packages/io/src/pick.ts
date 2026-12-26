@@ -6,20 +6,23 @@ import type { ScanExtent } from './shore';
 const MIN_ALPHA = 0.004;
 /** A spot counts as seen once this much of the view behind it is hidden. */
 const HIDDEN = 0.5;
-/** How far beside the line of sight to look when it goes through a hole, in radians: about 6 and 12 pixels. */
-const BESIDE = [0.008, 0.016] as const;
+/** How far to the sides one looks for what surrounds a spot, in radians: 24, 60 and 100 pixels or so. */
+const RIM = [0.032, 0.08, 0.13] as const;
+/** What lies this much farther away than its surroundings is seen through a hole. */
+const BEHIND = 1.2;
 
 /**
  * Where a line of sight meets a scan, going by what is seen there: splats add up from front to back
  * until they hide what is behind them. Returns null when it passes through.
  */
-export function pickSurface(cloud: SplatCloud, from: Vec3, toward: Vec3): Vec3 | null {
+export function pickSurface(cloud: SplatCloud, from: Vec3, toward: Vec3, among?: readonly number[]): Vec3 | null {
   const length = Math.hypot(...toward);
   if (!(length > 0)) return null;
   const [dx, dy, dz] = toward.map((v) => v / length);
   const { count, positions, scales, rotations, opacities } = cloud;
   const met: { t: number; alpha: number }[] = [];
-  for (let i = 0; i < count; i++) {
+  for (let n = 0; n < (among?.length ?? count); n++) {
+    const i = among ? among[n] : n;
     if (opacities[i] < MIN_ALPHA) continue;
     const px = positions[i * 3] - from[0];
     const py = positions[i * 3 + 1] - from[1];
@@ -55,22 +58,46 @@ export function pickSurface(cloud: SplatCloud, from: Vec3, toward: Vec3): Vec3 |
   return null;
 }
 
-/** What someone points at: the surface there, or the one right beside it when that spot is a hole in the scan. */
+/**
+ * What someone points at. Dark spots and still water are often holes in a scan, with a mirror image
+ * far below them. Those count as being as far away as what surrounds them.
+ */
 export function pickAround(cloud: SplatCloud, from: Vec3, toward: Vec3): Vec3 | null {
-  const at = pickSurface(cloud, from, toward);
   const length = Math.hypot(...toward);
-  if (at || !(length > 0)) return at;
+  if (!(length > 0)) return null;
   const ahead = toward.map((v) => v / length) as Vec3;
   const side = unit(cross(ahead, Math.abs(ahead[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]));
   const over = cross(side, ahead);
-  for (const away of BESIDE) {
+  const near = nearLine(cloud, from, ahead, RIM[RIM.length - 1]);
+  const depth = (p: Vec3) => p.reduce((sum, v, axis) => sum + (v - from[axis]) * ahead[axis], 0);
+  const around: number[] = [];
+  for (const away of RIM) {
     for (let k = 0; k < 8; k++) {
       const [c, s] = [Math.cos((k * Math.PI) / 4) * away, Math.sin((k * Math.PI) / 4) * away];
-      const beside = pickSurface(cloud, from, ahead.map((v, axis) => v + side[axis] * c + over[axis] * s) as Vec3);
-      if (beside) return beside;
+      const beside = pickSurface(cloud, from, ahead.map((v, axis) => v + side[axis] * c + over[axis] * s) as Vec3, near);
+      if (beside) around.push(depth(beside));
     }
   }
-  return null;
+  const at = pickSurface(cloud, from, toward, near);
+  // A few hits are no surroundings: a thin thing in front of nothing.
+  if (around.length < 8) return at;
+  const usual = around.sort((p, q) => p - q)[Math.floor(around.length / 2)];
+  return at && depth(at) <= usual * BEHIND ? at : (from.map((v, axis) => v + ahead[axis] * usual) as Vec3);
+}
+
+/** The splats that reach into a narrow cone around a line of sight. */
+function nearLine({ count, positions, scales }: SplatCloud, from: Vec3, [dx, dy, dz]: Vec3, wide: number): number[] {
+  const near: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const px = positions[i * 3] - from[0];
+    const py = positions[i * 3 + 1] - from[1];
+    const pz = positions[i * 3 + 2] - from[2];
+    const t = px * dx + py * dy + pz * dz;
+    if (t <= 0) continue;
+    const reach = Math.max(scales[i * 3], scales[i * 3 + 1], scales[i * 3 + 2]) * 2.8 + t * wide * 1.1;
+    if (px * px + py * py + pz * pz - t * t <= reach * reach) near.push(i);
+  }
+  return near;
 }
 
 const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];

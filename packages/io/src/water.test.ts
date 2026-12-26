@@ -13,6 +13,7 @@ import {
   moveOutlinePoint,
   outlineArea,
   outlineBetween,
+  pointAtShare,
   prepareWater,
   readSpillWall,
   scanShape,
@@ -193,6 +194,17 @@ describe('editing an outline', () => {
     expect(moved.spill!.line[0]).toEqual([-4.9, body.spill!.line[0][1], 0.3]);
   });
 
+  it('keeps the dry stretch on the same stone when an end of the spill moves', () => {
+    const { body } = startWater(lake, [0.5, 0, -4], 'water-1', 'Lake');
+    const wet = { ...body, spill: { ...body.spill!, dry: [0.6, 0.75] as [number, number] } };
+    const stone = (it: WaterBodyV1, k: number) => pointAtShare(it.spill!.line, it.spill!.dry![k]);
+    const [x, , z] = wet.spill.line[0];
+    const corner = wet.outline.findIndex((p) => p[0] === x && p[1] === z);
+    const moved = moveOutlinePoint(wet, corner, [x + 1, z]);
+    expect(moved.spill!.dry).not.toEqual(wet.spill.dry);
+    for (const k of [0, 1]) stone(moved, k).forEach((v, axis) => expect(v).toBeCloseTo(stone(wet, k)[axis], 1));
+  });
+
   it('starts with a round pool where there is no water', () => {
     const { body, found } = startWater(lake, [0, -2.95, 2], 'pool', 'Pool');
     expect(found).toBe(false);
@@ -224,6 +236,8 @@ describe('the water in a file', () => {
     expect(check([body, body]).errors.join()).toContain('duplicate');
     expect(check({}).errors.join()).toContain('array');
     expect(validateColliderDocument({ version: 1, colliders: [], scene: { metersPerUnit: 0 } }).ok).toBe(false);
+    expect(validateColliderDocument({ version: 1, colliders: [], scene: { rotation: [1, 0, 0, 0] } }).ok).toBe(true);
+    expect(validateColliderDocument({ version: 1, colliders: [], scene: { rotation: [1, 1, 0, 0] } }).ok).toBe(false);
   });
 });
 

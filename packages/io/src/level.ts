@@ -31,27 +31,8 @@ export function turnCloud<C extends Pick<SplatCloud, 'count' | 'positions' | 'ro
   return { ...cloud, positions, rotations };
 }
 
-/** The shortest turn that makes a direction point straight up. */
-export function turnUpright(up: Vec3): Quat4 {
-  const length = Math.hypot(...up);
-  const [x, y, z] = up.map((v) => v / length);
-  if (y < -0.999999) return [1, 0, 0, 0];
-  const w = Math.sqrt((1 + y) / 2);
-  return [-z / (2 * w), 0, x / (2 * w), w];
-}
-
-/** Degrees between a direction and straight up. */
-export const tiltOf = (up: Vec3): number => (Math.acos(Math.min(1, up[1] / Math.hypot(...up))) * 180) / Math.PI;
-
-/**
- * The way up, for three spots that lie at one height. One looks at ground and water from above, so
- * up is the side they are seen from. Null when the spots lie in one line.
- */
-export function upOver([a, b, c]: readonly [Vec3, Vec3, Vec3], seenFrom: Vec3): Vec3 | null {
-  const [u, v, eye] = [b, c, seenFrom].map((p) => p.map((n, k) => n - a[k]));
-  const n: Vec3 = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-  const size = Math.hypot(...n);
-  if (size < 0.05 * Math.hypot(...u) * Math.hypot(...v)) return null;
-  const side = n[0] * eye[0] + n[1] * eye[1] + n[2] * eye[2] < 0 ? -1 : 1;
-  return n.map((k) => (k * side) / size) as Vec3;
+/** A turn about a direction of length 1. Clockwise for someone who looks along it. */
+export function turnAbout([x, y, z]: Vec3, radians: number): Quat4 {
+  const s = Math.sin(radians / 2);
+  return [x * s, y * s, z * s, Math.cos(radians / 2)];
 }
