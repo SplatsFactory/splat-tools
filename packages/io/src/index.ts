@@ -6,3 +6,8 @@ export * from './sog';
 export * from './synthetic';
 export * from './collisionHull';
 export * from './fixSky';
+export * from './shore';
+export * from './spillWall';
+export * from './clearWater';
+export * from './scanShell';
+export * from './waterBody';

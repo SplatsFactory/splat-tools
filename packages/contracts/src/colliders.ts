@@ -1,3 +1,4 @@
+import { validateWaterBodies, type WaterBodyV1 } from './water';
 import {
   isFiniteNumber,
   isVec3,
@@ -60,6 +61,8 @@ export interface ColliderSceneRefV1 {
   sha256?: string;
   upAxis?: 'Y' | 'Z';
   units?: 'meters';
+  /** Real meters per unit, for a scan that is not drawn at life size. Falling and waves need it. */
+  metersPerUnit?: number;
   bounds?: Bounds3;
 }
 
@@ -68,10 +71,12 @@ export interface ColliderDocumentV1 {
   name?: string;
   scene?: ColliderSceneRefV1;
   colliders: ColliderEntryV1[];
+  /** Standing and falling water. Readers that only need solids may ignore it. */
+  water?: WaterBodyV1[];
   [noteKey: `_${string}`]: unknown;
 }
 
-const KNOWN_TOP_LEVEL_KEYS = new Set(['version', 'name', 'scene', 'colliders']);
+const KNOWN_TOP_LEVEL_KEYS = new Set(['version', 'name', 'scene', 'colliders', 'water']);
 
 const VALID_KINDS = new Set<ColliderKind>([
   'plane',
@@ -370,6 +375,9 @@ export function validateColliderDocument(input: unknown): ValidationResult<Colli
       if (s.units !== undefined && s.units !== 'meters') {
         errors.push('scene.units: expected "meters"');
       }
+      if (s.metersPerUnit !== undefined && (!isFiniteNumber(s.metersPerUnit) || s.metersPerUnit <= 0)) {
+        errors.push('scene.metersPerUnit: expected positive number');
+      }
       if (s.bounds !== undefined && !isBounds3(s.bounds)) {
         errors.push('scene.bounds: expected valid { min: Vec3, max: Vec3 }');
       }
@@ -478,6 +486,8 @@ export function validateColliderDocument(input: unknown): ValidationResult<Colli
       }
     });
   }
+
+  if (doc.water !== undefined) validateWaterBodies(doc.water, errors);
 
   if (errors.length > 0) {
     return { ok: false, errors };
