@@ -30,6 +30,8 @@ describe('@splat-tools/hub — Analytics CSP & tracker guardrails', () => {
     expect(csp.get('connect-src')).toEqual([
       "'self'",
       'blob:',
+      // The Lake Summit Dam scan, which is too big for this repo. Read only.
+      'https://assets.monroes.space',
       'https://cloudflareinsights.com',
       'https://us.i.posthog.com',
       'https://us-assets.i.posthog.com'

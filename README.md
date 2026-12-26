@@ -13,7 +13,7 @@ See [docs/ARCHITECTURE_AND_UX_SPEC.md](docs/ARCHITECTURE_AND_UX_SPEC.md) for the
 - `tools/flight` (`@splat-tools/flight`): `/flight` — Flight Studio `.flight.json` validator & host bridge (lazy-loaded).
 - `tools/flight-cli` (`@splat-tools/flight-cli`): Node CLI and local editors that check a flight and record it frame by frame to MP4/WebM. Not part of the website bundle. See its [README](tools/flight-cli/README.md).
 - `tools/inspect` (`@splat-tools/inspect`): `/inspect` — Zero-WebGL PLY/SOG header & SH inspector (lazy-loaded).
-- `tools/play`: WebGPU Stage, Cloth and Squish with a shared NeDO runtime, and Water, which floods a scan. Add `?perf=1` to `/play` or `/flight` for frame and sort timings, or `?aa=1` to force antialiasing on a high-density display.
+- `tools/play`: WebGPU Stage, Cloth and Squish with a shared NeDO runtime, and Water, which floods a scan, or fills the lake behind a scanned dam (`/play?mode=water&scene=sr22|dam|atelier`). Add `?perf=1` to `/play` or `/flight` for frame and sort timings, or `?aa=1` to force antialiasing on a high-density display.
 - `tools/colliders`: Edit a collision shell, patch glass or place shapes. Save to Tray, then pick Play or Flight under "Open in" in the Tray popover. Download the JSON to retain it after closing the page.
 - `packages/ui` (`@splat-tools/ui`): Shared tool chrome (stage, HUD, rail, readout, File Tray marker). Loaded lazily; never imported by the hub entry.
 - `apps/hub` (`@splat-tools/hub`): Thin hub shell + shared in-memory File Tray + SPA router.

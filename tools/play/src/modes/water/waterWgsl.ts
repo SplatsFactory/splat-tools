@@ -3,7 +3,7 @@ export const MAX_BALLS = 12;
 /** Floats per ball: position + radius, velocity + density, rotation, kind. */
 export const BALL_FLOATS = 16;
 /** Bytes of the `Params` uniform below. */
-export const WATER_PARAMS_BYTES = 144;
+export const WATER_PARAMS_BYTES = 160;
 
 const COMMON = /* wgsl */ `
 struct Params {
@@ -16,6 +16,7 @@ struct Params {
   sun: vec4<f32>,      // unit vector toward the sun, floor height
   caustic: vec4<u32>,  // map size x, z, photons x, z
   photon: vec4<f32>,   // map texel size, photon spacing, margin, breeze clock
+  open: vec4<f32>,     // cells along the border that swallow waves, breeze strength, inflow in cubic meters per second, 1 on sloping ground
 }
 struct Ball {
   pos: vec4<f32>,      // center, radius
@@ -25,8 +26,26 @@ struct Ball {
 }
 @group(0) @binding(0) var<uniform> P: Params;
 fn at(x: u32, z: u32) -> u32 { return z * P.grid.x + x; }
+/** Beds hold: height, kind (1 solid, 0 open, -1 drain), rim (0 where the water area ends), feed. */
+fn drains(kind: f32) -> bool { return kind < -0.5; }
+/** 1 on the border of open water, 0 further in than it swallows waves. */
+fn border(x: u32, z: u32) -> f32 {
+  if (P.open.x <= 0.0) { return 0.0; }
+  let in = f32(min(min(x, P.grid.x - 1u - x), min(z, P.grid.y - 1u - z)));
+  let k = clamp(1.0 - in / P.open.x, 0.0, 1.0);
+  return k * k;
+}
 fn cellCenter(x: u32, z: u32) -> vec2<f32> {
   return P.domain.xy + (vec2<f32>(f32(x), f32(z)) + 0.5) * P.domain.z;
+}
+/** Falling water lands in lumps: here and there, now and then, adding up to an even rain. */
+fn drumming(cell: vec2<u32>, rate: f32) -> f32 {
+  if (rate <= 0.0) { return 0.0; }
+  let spot = vec2<f32>(cell / 5u);
+  let beat = P.photon.w * 14.0 + fract(sin(dot(spot, vec2<f32>(12.9898, 78.233))) * 43758.5453) * 9.0;
+  let roll = fract(sin(dot(spot, vec2<f32>(39.346, 11.135)) + floor(beat) * 7.13) * 24634.6345);
+  let inside = (vec2<f32>(cell % 5u) - 2.0) / 2.5;
+  return select(0.0, rate * exp(-dot(inside, inside) * 2.0) * (1.0 - fract(beat)), roll > 0.82);
 }
 /** Height of the part of a ball's column that is under water. */
 fn sunkColumn(ball: vec4<f32>, p: vec2<f32>, floorY: f32, surfaceY: f32) -> f32 {
@@ -48,7 +67,7 @@ fn sunkColumn(ball: vec4<f32>, p: vec2<f32>, floorY: f32, surfaceY: f32) -> f32 
  */
 export const WATER_STEP_WGSL = /* wgsl */ `
 ${COMMON}
-@group(0) @binding(1) var<storage, read> bed: array<vec2<f32>>;
+@group(0) @binding(1) var<storage, read> bed: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> depth: array<f32>;
 @group(0) @binding(3) var<storage, read_write> vel: array<vec2<f32>>;
 @group(0) @binding(4) var<storage, read_write> aux: array<vec2<f32>>;   // outflow limit, rise per second
@@ -70,6 +89,7 @@ fn displace(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var b = 0u; b < P.grid.z; b++) { sum += sunkColumn(balls[b].pos, p, bed[c].x, seen[c].x); }
     let d = (p - P.touch.xy) / max(P.touch.z, 0.001);
     sum += P.touch.w * exp(-dot(d, d) * 2.0);
+    sum += drumming(id.xy, bed[c].w * P.open.z) * 0.35;
   }
   pushed[c] = mix(pushed[c], sum, 1.0 - exp(-P.level.w * 45.0));
 }
@@ -98,7 +118,7 @@ fn accelerate(@builtin(global_invocation_id) id: vec3<u32>) {
   var v = vec2<f32>(0.0);
   if (id.x + 1u < P.grid.x) { v.x = faceVelocity(c, c + 1u, vel[c].x); }
   if (id.y + 1u < P.grid.y) { v.y = faceVelocity(c, c + P.grid.x, vel[c].y); }
-  vel[c] = v;
+  vel[c] = v * (1.0 - border(id.x, id.y) * min(1.0, 8.0 * P.domain.w));
 }
 
 /** Depth per second carried from \`a\` to \`b\` across one cell width. */
@@ -131,7 +151,7 @@ fn limit(@builtin(global_invocation_id) id: vec3<u32>) {
 /** Second half of a substep. It reads flows and writes depth, so depth goes through a second buffer. */
 export const WATER_MOVE_WGSL = /* wgsl */ `
 ${COMMON}
-@group(0) @binding(1) var<storage, read> bed: array<vec2<f32>>;
+@group(0) @binding(1) var<storage, read> bed: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> depth: array<f32>;
 @group(0) @binding(3) var<storage, read> vel: array<vec2<f32>>;
 @group(0) @binding(4) var<storage, read_write> aux: array<vec2<f32>>;
@@ -172,14 +192,17 @@ fn move_water(@builtin(global_invocation_id) id: vec3<u32>) {
   } else if (P.hose.w <= 0.0) {
     d = 0.0;
   }
-  next[c] = d;
+  if (bed[c].x < 40.0) { d = mix(d, max(0.0, P.level.x - bed[c].x), border(id.x, id.y) * min(1.0, 8.0 * dt)); }
+  let feed = bed[c].w;
+  if (feed > 0.0) { d += feed * P.open.z * dt; } else { d *= exp(feed * dt); }
+  next[c] = select(d, 0.0, drains(bed[c].y));
 }
 `;
 
 /** Floating and sinking spheres. Lift is the weight of the water each one pushes aside. */
 export const WATER_BALLS_WGSL = /* wgsl */ `
 ${COMMON}
-@group(0) @binding(1) var<storage, read> bed: array<vec2<f32>>;
+@group(0) @binding(1) var<storage, read> bed: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> seen: array<vec2<f32>>;
 @group(0) @binding(3) var<storage, read> vel: array<vec2<f32>>;
 @group(0) @binding(4) var<storage, read> before: array<Ball>;
@@ -228,7 +251,7 @@ fn float_balls(@builtin(global_invocation_id) id: vec3<u32>) {
   level /= max(wet, 1.0);
 
   let dt = P.level.w;
-  let g = 9.81;
+  let g = P.wave.x;
   let mass = ball.vel.w * volume;
   let share = clamp(sunk / volume, 0.0, 1.0);
   let heft = mass + 0.5 * sunk;
@@ -304,7 +327,7 @@ fn float_balls(@builtin(global_invocation_id) id: vec3<u32>) {
  */
 export const WATER_PUBLISH_WGSL = /* wgsl */ `
 ${COMMON}
-@group(0) @binding(1) var<storage, read> bed: array<vec2<f32>>;
+@group(0) @binding(1) var<storage, read> bed: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> depth: array<f32>;
 @group(0) @binding(3) var<storage, read> pushed: array<f32>;
 @group(0) @binding(4) var<storage, read_write> seen: array<vec2<f32>>;    // surface height, reach
@@ -343,11 +366,22 @@ fn extend_surface(@builtin(global_invocation_id) id: vec3<u32>) {
   fresh[c] = vec2<f32>(bed[c].x, 0.0);
 }
 
+/**
+ * Water that stands free at the edge of a scan is drawn like a drop: a quarter ellipse from its full
+ * height down to the floor.
+ */
+fn rounded(height: f32, rim: f32) -> f32 {
+  if (rim >= 1.0) { return height; }
+  let k = 1.0 - rim;
+  return P.sun.w + (height - P.sun.w) * sqrt(max(0.0, 1.0 - k * k));
+}
+
 fn level_at(x: i32, z: i32, own: f32) -> f32 {
   let cx = u32(clamp(x, 0, i32(P.grid.x) - 1));
   let cz = u32(clamp(z, 0, i32(P.grid.y) - 1));
-  let s = fresh[at(cx, cz)];
-  return select(own, s.x, s.y > 0.5);
+  let c = at(cx, cz);
+  let s = fresh[c];
+  return rounded(select(own, s.x, s.y > 0.5), bed[c].z);
 }
 
 /**
@@ -387,9 +421,19 @@ fn publish(@builtin(global_invocation_id) id: vec3<u32>) {
     let d = level_at(x - 1, z + 1, s.x) + 2.0 * level_at(x, z + 1, s.x) + level_at(x + 1, z + 1, s.x);
     slope = vec2<f32>(r - l, d - u) / (8.0 * P.domain.z);
     // A thin film has no room for waves.
-    let air = breeze(cellCenter(id.x, id.y), P.photon.w) * smoothstep(0.01, 0.12, s.x - min(bed[c].x, s.x - 0.12 * bed[c].y));
-    height += air.x;
+    let air = breeze(cellCenter(id.x, id.y), P.photon.w) * smoothstep(0.01, 0.12, s.x - min(bed[c].x, s.x - 0.12 * bed[c].y)) * P.open.y;
+    height = rounded(height + air.x, bed[c].z);
     slope += air.yz;
+  }
+  else if (drains(bed[c].y)) {
+    // Over the lip of a dam the sheet ends level instead of following the wall down.
+    height = 0.0;
+    var hits = 0.0;
+    for (var k = 0; k < 9; k++) {
+      let near = fresh[at(u32(clamp(x + k % 3 - 1, 0, i32(P.grid.x) - 1)), u32(clamp(z + k / 3 - 1, 0, i32(P.grid.y) - 1)))];
+      if (near.y > 0.5) { height += near.x; hits += 1.0; }
+    }
+    height = select(P.level.x, height / max(hits, 1.0), hits > 0.0);
   }
   else if (bed[c].y > 0.5 || bed[c].x > 40.0) {
     // Inside walls and past the edge of the scan the surface folds down to the floor, like the side
@@ -409,7 +453,7 @@ fn publish(@builtin(global_invocation_id) id: vec3<u32>) {
  */
 export const WATER_CAUSTICS_WGSL = /* wgsl */ `
 ${COMMON}
-@group(0) @binding(1) var<storage, read> bed: array<vec2<f32>>;
+@group(0) @binding(1) var<storage, read> bed: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> landed: array<atomic<u32>>;
 @group(0) @binding(3) var<storage, read> balls: array<Ball>;
 @group(0) @binding(4) var surfaceMap: texture_2d<f32>;
@@ -504,7 +548,9 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
   // Anything that sticks out of the water is seen as the floor it stands on: looking through the
   // water at its foot, the coarse height map would otherwise bend the view up its side.
   var floorY = bedNear(P.domain.xy + (vec2<f32>(id.xy) + 0.5) * P.photon.x);
-  floorY = mix(floorY, P.sun.w, smoothstep(P.level.x - 0.06, P.level.x, floorY) * step(P.sun.w + 0.08, P.level.x));
+  if (P.open.w < 0.5) {
+    floorY = mix(floorY, P.sun.w, smoothstep(P.level.x - 0.06, P.level.x, floorY) * step(P.sun.w + 0.08, P.level.x));
+  }
   textureStore(causticMap, vec2<i32>(x, z), vec4<f32>(sum / (16.0 * UNIT * perTexel), floorY, 0.0, 1.0));
 }
 `;

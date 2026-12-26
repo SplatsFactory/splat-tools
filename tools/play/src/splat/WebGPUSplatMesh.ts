@@ -33,11 +33,21 @@ import type { GaussianSplatScene } from './types';
 import { SplatDepthSorter, type SplatSortThread } from './SplatDepthSorter';
 import { SPLAT_TEXELS, packSplatData } from './splatDataTexture';
 
+/** One splat on its way through the vertex stage. */
+export interface PlacedSplat {
+  /** The splat's position in the scene's arrays. */
+  readonly index: Node<'int'>;
+  readonly center: Node<'vec3'>;
+  readonly opacity: Node<'float'>;
+}
+
 /**
- * Lets a mode light or clip static splats. Nodes run inside the splat material, once per pixel, so
+ * Lets a mode light, clip or move splats. Nodes run inside the splat material, once per pixel, so
  * detail finer than a splat survives. Without it the material is unchanged.
  */
 export interface SplatShading {
+  /** Vertex stage: moves or fades splats. Draw order still follows the scene, so keep moves short. */
+  place?(splat: PlacedSplat): PlacedSplat;
   /** Vertex stage: return true to skip a splat outright. `reach` is how far it extends in meters. */
   cull?(center: Node<'vec3'>, reach: Node<'float'>): Node<'bool'>;
   /** Fragment stage: the color of this splat at `world`. May call `Discard()`. */
@@ -194,7 +204,8 @@ export class WebGPUSplatMesh {
     const dataTexture = this.dataTexture;
     const widthShift = this.dataWidthShift;
     const widthMask = (1 << widthShift) - 1;
-    const firstTexel = int(attribute('aOrder', 'uint')).mul(SPLAT_TEXELS);
+    const splatIndex = int(attribute('aOrder', 'uint'));
+    const firstTexel = splatIndex.mul(SPLAT_TEXELS);
     const fetchTexel = (k: number) => {
       const t = firstTexel.add(k);
       return textureLoad(dataTexture, ivec2(t.bitAnd(widthMask), t.shiftRight(widthShift)));
@@ -202,7 +213,7 @@ export class WebGPUSplatMesh {
     const texel0 = fetchTexel(0);
     const texel1 = fetchTexel(1);
     const texel2 = fetchTexel(2);
-    const aCenter = texel0.xyz;
+    const storedCenter = texel0.xyz;
     const aCovA = vec3(texel0.w, texel1.x, texel1.y);
     const aCovB = vec3(texel1.z, texel1.w, texel2.x);
     // texel2.w = round(opacity * 1023) + blue
@@ -225,6 +236,8 @@ export class WebGPUSplatMesh {
     const uMaxRadiusPx = this.uMaxRadiusPx;
 
     material.vertexNode = Fn(() => {
+      const placed = shading?.place?.({ index: splatIndex, center: storedCenter, opacity: aColorOpacity.w });
+      const aCenter = placed?.center ?? storedCenter;
       const worldCenter = vec4(aCenter, 1.0);
       const viewCenter = cameraViewMatrix.mul(worldCenter);
       const clipCenter = cameraProjectionMatrix.mul(viewCenter);
@@ -237,7 +250,7 @@ export class WebGPUSplatMesh {
         .greaterThan(clipBound)
         .or(clipCenter.y.abs().greaterThan(clipBound));
 
-      const opacity = aColorOpacity.w.mul(uOpacityScale);
+      const opacity = (placed?.opacity ?? aColorOpacity.w).mul(uOpacityScale);
       const invisible = opacity.lessThan(0.008);
 
       let culled = behind.or(outFrustum).or(invisible);
