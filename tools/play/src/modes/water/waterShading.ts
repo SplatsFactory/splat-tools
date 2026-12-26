@@ -10,12 +10,16 @@ import {
   dot,
   exp,
   float,
+  fwidth,
+  length,
   max,
   mix,
   normalize,
   refract,
+  sin,
   smoothstep,
   texture,
+  time,
   uniform,
   vec2,
   vec3,
@@ -58,6 +62,14 @@ export class WaterShading {
   readonly absorb = uniform(new THREE.Vector3(0.55, 0.13, 0.08));
   /** Color the water itself glows with. */
   readonly tint = uniform(new THREE.Vector3(0.016, 0.105, 0.115));
+  /** Steepness of wind ripples too fine for the grid. 0 on indoor water. */
+  readonly ripples = uniform(0);
+  /** Gravity the ripples run at. */
+  readonly gravity = uniform(9.81);
+  /** Arch of a dam: center x, z and radius. Water stops there along a clean curve. 0 is no dam. */
+  readonly arch = uniform(new THREE.Vector3());
+  /** Rough distance to whatever the water mirrors. */
+  readonly mirrorReach = uniform(1.6);
 
   readonly surfaceTexture: ReturnType<typeof texture>;
   readonly causticTexture: ReturnType<typeof texture>;
@@ -154,7 +166,8 @@ export class WaterShading {
       // Points under the floor stay too: seen from the dry side there is no water in front of them,
       // and from above the surface hides them anyway.
       const bedY = this.causticAt(uv).y;
-      const covered = wet.and(world.y.lessThan(s.x.sub(0.02))).and(world.y.greaterThan(bedY.sub(0.015)));
+      const upstream = length(world.xz.sub(this.arch.xy)).greaterThan(this.arch.z.add(0.07));
+      const covered = wet.and(upstream).and(world.y.lessThan(s.x.sub(0.02))).and(world.y.greaterThan(bedY.sub(0.015)));
       // The view into the water keeps a little more than what is under it, so a shore a few
       // millimeters deep still has a floor to show.
       const near = inside.and(s.y.greaterThan(0.01)).and(world.y.lessThan(s.x.add(0.05)));
@@ -179,7 +192,36 @@ export interface WaterSurfaceInputs {
   readonly mirrorViewProjection: THREE.Matrix4;
 }
 
-/** Builds the color of the water surface, for the top and for the cut sides of the tank. */
+/**
+ * Wind on open water: slope of the ripples a pixel can show, and in `z` the slope of those too fine
+ * or too far away for it, which blur the reflection instead.
+ */
+function windRipples(p: Vec2Node, gravity: FloatNode): Vec3Node {
+  const pixel = length(fwidth(p));
+  const slope = vec2(0).toVar();
+  const lost = float(0).toVar();
+  for (let k = 0; k < 9; k++) {
+    const wave = 0.045 * 1.42 ** k;
+    const angle = 0.5 + 1.5 * (((k * 0.618034 + 0.31) % 1) - 0.5) * 2;
+    const [dx, dz] = [Math.cos(angle), Math.sin(angle)];
+    const dir = vec2(dx, dz);
+    const turns = (Math.PI * 2) / wave;
+    const phase = dot(dir, p).mul(turns).sub(time.mul(gravity.mul(turns).sqrt())).add(k * 1.9);
+    // Crests bend a little, so they do not run as straight as rulers.
+    const bend = sin(dot(vec2(-dz, dx), p).mul(turns * 0.31).add(k * 2.3)).mul(1.3);
+    const shown = smoothstep(0.6, 0.22, pixel.div(wave));
+    slope.addAssign(dir.mul(sin(phase.add(bend))).mul(shown));
+    lost.addAssign(float(1).sub(shown));
+  }
+  // Gusts: patches of ruffled water next to calmer ones.
+  const gust = sin(p.x.mul(0.8).add(sin(p.y.mul(0.63).add(time.mul(0.05))).mul(1.6)).add(time.mul(0.07)))
+    .mul(sin(p.y.mul(1.07).sub(time.mul(0.045)).add(sin(p.x.mul(0.51)).mul(1.4))))
+    .mul(0.42)
+    .add(0.58);
+  return vec3(slope.mul(gust), lost.sqrt().mul(gust));
+}
+
+/** Builds the color of the water surface. `s` is the surface there: height, reach, slope x and z. */
 export function createSurfaceColor(shading: WaterShading, inputs: WaterSurfaceInputs) {
   const viewProjection = uniform(inputs.viewProjection);
   const mirrorViewProjection = uniform(inputs.mirrorViewProjection);
@@ -219,46 +261,43 @@ export function createSurfaceColor(shading: WaterShading, inputs: WaterSurfaceIn
     return seen.xyz.add(murk.mul(float(1).sub(clamp(seen.w, 0, 1))));
   };
 
-  const top = Fn(([world]: [Vec3Node]) => {
+  const top = Fn(([world, s]: [Vec3Node, Vec4Node]) => {
     const uv = shading.uvAt(world.xz).toVar();
-    const s = shading.surfaceAt(uv).toVar();
     // Drawn all the way down to the first dry cell, so the front of a wave has no hole under it.
-    If(s.y.lessThan(0.02), () => {
+    If(s.y.lessThan(0.02).or(length(world.xz.sub(shading.arch.xy)).lessThan(shading.arch.z)), () => {
       Discard();
     });
-    const n = normalize(vec3(s.z.negate(), 1, s.w.negate())).toVar();
+    const wind = vec3(0).toVar();
+    If(shading.ripples.greaterThan(0), () => {
+      wind.assign(windRipples(world.xz, shading.gravity).mul(shading.ripples));
+    });
+    const n = normalize(vec3(s.z.add(wind.x).negate(), 1, s.w.add(wind.y).negate())).toVar();
     const toEye = normalize(cameraPosition.sub(world)).toVar();
     const facing = clamp(dot(n, toEye), 0.02, 1);
     const deep = lookDown(world, refract(toEye.negate(), n, float(0.75)), smoothstep(0.5, 1, s.y));
 
     // Mirror image: march a little along the reflected ray, then look that point up.
     const bounced = toEye.negate().add(n.mul(facing.mul(2))).toVar();
-    const seenAt = world.add(vec3(bounced.x, abs(bounced.y), bounced.z).mul(1.6));
-    const muv = project(mirrorViewProjection, seenAt);
-    const m = mirrorTexture.sample(clamp(muv, vec2(0.002), vec2(0.998))).level(float(0)) as unknown as Vec4Node;
+    const seenAt = world.add(vec3(bounced.x, abs(bounced.y), bounced.z).mul(shading.mirrorReach));
+    const muv = project(mirrorViewProjection, seenAt).toVar();
+    const mirrorAt = (dy: FloatNode) =>
+      mirrorTexture.sample(clamp(muv.add(vec2(0, dy)), vec2(0.002), vec2(0.998))).level(float(0)) as unknown as Vec4Node;
+    const m = mirrorAt(float(0)).toVar();
+    If(wind.z.greaterThan(0.004), () => {
+      // Ripples too small to draw smear reflections up and down.
+      for (const k of [-1, -0.62, -0.3, 0.3, 0.62, 1]) m.addAssign(mirrorAt(wind.z.mul(0.55 * k)));
+      m.divAssign(7);
+    });
     const skyColor = vec3(sky).mul(float(0.35).add(clamp(bounced.y, 0, 1).mul(0.65)));
     const mirrored = m.xyz.add(skyColor.mul(float(1).sub(clamp(m.w, 0, 1))));
 
     const fresnel = float(0.02).add(float(0.98).mul(float(1).sub(facing).pow(5)));
     const sparkle = max(dot(bounced, shading.sun), 0).pow(900).mul(14).mul(glint);
     // A film a few millimeters deep neither bends nor mirrors much, so shores fade in softly.
-    const depth = s.x.sub(shading.causticAt(uv).y);
+    const depth = s.x.sub(shading.causticAt(clamp(uv, vec2(0), vec2(1))).y);
     const body = smoothstep(0.001, 0.012, depth);
     return mix(deep, mirrored, fresnel.mul(body)).add(vec3(1, 0.95, 0.86).mul(sparkle).mul(body));
   });
 
-  const side = Fn(([world, outward]: [Vec3Node, Vec3Node]) => {
-    const inset = vec3(world.sub(outward.mul(0.01))).toVar();
-    const s = shading.surfaceAt(shading.uvAt(inset.xz)).toVar();
-    If(s.y.lessThan(0.5).or(world.y.greaterThan(s.x)), () => {
-      Discard();
-    });
-    const toEye = normalize(cameraPosition.sub(world)).toVar();
-    const facing = clamp(dot(outward, toEye), 0.02, 1);
-    const deep = lookDown(world, refract(toEye.negate(), outward, float(0.75)), float(1));
-    const fresnel = float(0.02).add(float(0.98).mul(float(1).sub(facing).pow(5)));
-    return mix(deep, vec3(sky).mul(0.5), fresnel);
-  });
-
-  return { top, side, glint, sky };
+  return { top, glint, sky };
 }

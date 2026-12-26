@@ -23,6 +23,10 @@ export interface BedMap {
   readonly bed: Float32Array;
   /** 1 where something stands on the floor, 0 on open floor and past the edge of the scan. */
   readonly solid: Uint8Array;
+  /** 0 where the water area ends, 1 further in. Water is drawn rounded off where this runs out. */
+  readonly rim: Float32Array;
+  /** 1 where water leaves for good, such as below a dam. */
+  readonly sink?: Uint8Array;
 }
 
 export interface BedMapOptions {
@@ -45,6 +49,10 @@ const EDGE_BLUR = 5;
 const EDGE_SHARE = 0.4;
 /** Height that keeps water off cells past the edge of the scan. */
 export const PAST_EDGE = 50;
+/** Width in meters over which free-standing water rounds off to the floor. */
+const RIM = 0.32;
+/** Anything lower than this on the border is grass or clutter, not a wall that holds water up. */
+const WALL_HEIGHT = 0.8;
 /** Separate pockets smaller than this share of the open floor are the insides of furniture. */
 const MIN_ROOM_SHARE = 0.15;
 
@@ -392,13 +400,52 @@ export function buildBedMap(scene: GaussianSplatScene, options: BedMapOptions = 
       solid[j * nx + i] = !edge && h > floorY + FLOOR_TOLERANCE ? 1 : 0;
     }
   }
-  return { nx, nz, x0: region.minX, z0: region.minZ, dx, floorY, bed, solid };
+  return { nx, nz, x0: region.minX, z0: region.minZ, dx, floorY, bed, solid, rim: rimOf(bed, floorY + WALL_HEIGHT, nx, nz, RIM / dx) };
+}
+
+/**
+ * Distance to where water would stand free, as a share of `reach` cells: ground the scan never saw, or
+ * the border. A wall on the border holds the water up, so it does not count.
+ */
+function rimOf(bed: Float32Array, wallY: number, nx: number, nz: number, reach: number): Float32Array {
+  const dist = new Float32Array(nx * nz);
+  const near = (i: number, j: number) => (i < 0 || j < 0 || i >= nx || j >= nz ? Infinity : dist[j * nx + i]);
+  const D = Math.SQRT2;
+  for (let j = 0; j < nz; j++) {
+    for (let i = 0; i < nx; i++) {
+      const c = j * nx + i;
+      const border = i === 0 || j === 0 || i === nx - 1 || j === nz - 1;
+      if (bed[c] === PAST_EDGE || (border && bed[c] < wallY)) continue;
+      dist[c] = Math.min(near(i - 1, j) + 1, near(i, j - 1) + 1, near(i - 1, j - 1) + D, near(i + 1, j - 1) + D);
+    }
+  }
+  for (let j = nz - 1; j >= 0; j--) {
+    for (let i = nx - 1; i >= 0; i--) {
+      const c = j * nx + i;
+      dist[c] = Math.min(dist[c], near(i + 1, j) + 1, near(i, j + 1) + 1, near(i + 1, j + 1) + D, near(i - 1, j + 1) + D);
+    }
+  }
+  // Averaging takes the staircase out of the outline. Pulled in first, so it still ends inside the scan.
+  const inset = 3;
+  const out = new Float32Array(nx * nz);
+  for (let c = 0; c < out.length; c++) out[c] = Math.min(1, Math.max(0, (dist[c] - inset) / reach));
+  for (let pass = 0; pass < 2; pass++) {
+    const from = out.slice();
+    for (let j = 1; j < nz - 1; j++) {
+      for (let i = 1; i < nx - 1; i++) {
+        let sum = 0;
+        for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) sum += from[(j + b) * nx + i + a];
+        out[j * nx + i] = sum / 9;
+      }
+    }
+  }
+  return out;
 }
 
 /** Cubic meters needed to fill the bed to `level`. */
 export function volumeAtLevel(map: BedMap, level: number): number {
   let sum = 0;
-  for (let i = 0; i < map.bed.length; i++) sum += Math.max(0, level - map.bed[i]);
+  for (let i = 0; i < map.bed.length; i++) if (!map.sink?.[i]) sum += Math.max(0, level - map.bed[i]);
   return sum * map.dx * map.dx;
 }
 

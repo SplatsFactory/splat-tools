@@ -504,10 +504,10 @@ export function createPlayCommandRegistry(ctx: PlayCommandContext): ToolCommandR
     {
       name: 'setWaterScene',
       title: 'Select Water Scene',
-      description: 'Flood the SR-22 scan ("sr22") or the Atelier room ("atelier").',
+      description: 'Flood the SR-22 scan ("sr22") or the Atelier room ("atelier"), or fill the lake at Lake Summit Dam ("dam").',
       inputSchema: {
         type: 'object',
-        properties: { scene: { type: 'string', enum: ['sr22', 'atelier'] } },
+        properties: { scene: { type: 'string', enum: ['sr22', 'dam', 'atelier'] } },
         required: ['scene']
       },
       run: (args) => dispatchModeCommand('water', 'setWaterScene', args)
@@ -552,7 +552,7 @@ export function createPlayCommandRegistry(ctx: PlayCommandContext): ToolCommandR
     {
       name: 'resetWater',
       title: 'Reset Water',
-      description: 'Drain everything, remove the balls and pour again.',
+      description: 'Remove the balls and start over: rooms drain and pour again, the lake goes back to its usual level.',
       inputSchema: { type: 'object', properties: {} },
       run: () => dispatchModeCommand('water', 'resetWater')
     }

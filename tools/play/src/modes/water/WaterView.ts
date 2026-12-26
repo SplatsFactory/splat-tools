@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial, type StorageInstancedBufferAttribute, type WebGPURenderer } from 'three/webgpu';
 import {
+  Discard,
   Fn,
+  If,
   abs,
   atan,
-  attribute,
   cameraProjectionMatrix,
   cameraViewMatrix,
   cameraPosition,
@@ -17,6 +18,7 @@ import {
   mix,
   mod,
   normalView,
+  normalWorld,
   normalize,
   positionLocal,
   select,
@@ -32,8 +34,44 @@ import {
 import { WebGPUSplatMesh, type WebGPUSplatOptions } from '../../splat/WebGPUSplatMesh';
 import type { GaussianSplatScene } from '../../splat/types';
 import { MAX_BALLS } from './waterWgsl';
+import type { Falls } from './Falls';
 import type { WaterSim } from './WaterSim';
 import { WATER_PASS, WaterShading, createSurfaceColor } from './waterShading';
+
+/** How the water in a scene looks. */
+export interface WaterLook {
+  readonly sky: readonly [number, number, number];
+  /** Light lost per meter, per color. */
+  readonly absorb: readonly [number, number, number];
+  readonly tint: readonly [number, number, number];
+  /** Whether anything under the water can be seen. */
+  readonly clear: boolean;
+  readonly ripples: number;
+  readonly gravity: number;
+  readonly mirrorReach: number;
+  /** Outline of water that goes on past the simulated part. */
+  readonly shore?: readonly (readonly [number, number])[];
+  readonly falls?: Falls;
+  readonly arch?: readonly [number, number, number];
+  /** Splats in the mirror image, from the front of the scene's list. A rippled lake needs few. */
+  readonly mirrorSplats?: number;
+}
+
+function firstSplats(scene: GaussianSplatScene, count = scene.count): GaussianSplatScene {
+  return count >= scene.count ? scene : { ...scene, count };
+}
+
+/** `WebGPURenderer` reads this from the scene; the scene type does not list it. */
+export type BackdropScene = THREE.Scene & { backgroundNode?: unknown };
+
+/** Sky above the horizon and deep shade under it, so gaps between leaves stay dark from above. */
+export function outdoorBackdrop([r, g, b]: WaterLook['sky']) {
+  // The backdrop is a sphere seen from inside, so its normals point at the camera.
+  const up = normalize(normalWorld).y.negate();
+  const shade = vec3(0.012, 0.026, 0.014);
+  const sky = mix(vec3(r, g, b).mul(1.05), vec3(r * 0.5, g * 0.68, b * 0.95), smoothstep(0.05, 0.6, up));
+  return mix(shade, sky, smoothstep(0, 0.09, up));
+}
 
 /** Size of the mirror image relative to the screen. */
 const MIRROR_SCALE = 0.5;
@@ -61,16 +99,20 @@ export class WaterView {
   private readonly viewProjection = new THREE.Matrix4();
   private readonly mirrorViewProjection = new THREE.Matrix4();
   private readonly surface: THREE.Mesh;
-  private readonly sides: THREE.Mesh;
+  /** Open water past the simulated part. */
+  private readonly skirt: THREE.Mesh;
   private readonly surfaceColor: ReturnType<typeof createSurfaceColor>;
   private readonly stream: THREE.Mesh;
   private balls: THREE.Mesh | null = null;
+  private clear = true;
+  private skirtOn = false;
   private readonly savedColor = new THREE.Color();
 
-  constructor(sceneData: GaussianSplatScene, sim: WaterSim, options: WebGPUSplatOptions = {}) {
+  constructor(sceneData: GaussianSplatScene, sim: WaterSim, look: WaterLook, options: WebGPUSplatOptions = {}) {
     this.shading = new WaterShading(sim.surfaceMap, sim.causticMap);
+    this.shading.splats.place = look.falls ? (splat) => look.falls!.place(splat) : undefined;
     this.splats = new WebGPUSplatMesh(sceneData, { ...options, shading: this.shading.splats });
-    this.mirrorSplats = new WebGPUSplatMesh(sceneData, { ...options, shading: this.shading.splats });
+    this.mirrorSplats = new WebGPUSplatMesh(firstSplats(sceneData, look.mirrorSplats), { ...options, shading: this.shading.splats });
     this.mirrorSplats.mesh.visible = false;
 
     const target = () =>
@@ -88,36 +130,52 @@ export class WaterView {
     this.surface.name = 'WaterSurface';
     this.surface.frustumCulled = false;
     this.surface.renderOrder = 5;
-    this.sides = new THREE.Mesh(new THREE.BufferGeometry(), this.createSideMaterial());
-    this.sides.name = 'WaterSides';
-    this.sides.frustumCulled = false;
-    this.sides.renderOrder = 5;
+    this.skirt = new THREE.Mesh(new THREE.BufferGeometry(), this.createSkirtMaterial());
+    this.skirt.name = 'WaterSkirt';
+    this.skirt.frustumCulled = false;
+    this.skirt.renderOrder = 5;
+    this.skirt.visible = false;
     this.stream = new THREE.Mesh(
       new THREE.CylinderGeometry(0.05, 0.09, 1, 32, 1, true),
       this.createStreamMaterial()
     );
     this.stream.visible = false;
     this.stream.renderOrder = 24;
-    this.group.add(this.surface, this.sides, this.stream, this.splats.mesh, this.mirrorSplats.mesh);
-    this.use(sim);
+    this.group.add(this.surface, this.skirt, this.stream, this.splats.mesh, this.mirrorSplats.mesh);
+    this.use(sim, look);
   }
 
   /** Switches to a new simulation, e.g. after another scene loads. */
-  use(sim: WaterSim, sceneData?: GaussianSplatScene): void {
-    this.shading.use(sim);
+  use(sim: WaterSim, look: WaterLook, sceneData?: GaussianSplatScene): void {
+    const { shading } = this;
+    shading.use(sim);
+    this.clear = look.clear;
+    shading.absorb.value.set(...look.absorb);
+    shading.tint.value.set(...look.tint);
+    shading.ripples.value = look.ripples;
+    shading.gravity.value = look.gravity;
+    shading.mirrorReach.value = look.mirrorReach;
+    this.surfaceColor.sky.value.set(...look.sky);
+    shading.arch.value.set(...(look.arch ?? [0, 0, 0]));
+    this.skirt.visible = this.skirtOn = look.shore !== undefined;
+    if (look.shore) {
+      this.skirt.geometry.dispose();
+      const flat = new THREE.ShapeGeometry(new THREE.Shape(look.shore.map(([x, z]) => new THREE.Vector2(x, -z))));
+      this.skirt.geometry = flat.rotateX(-Math.PI / 2);
+    }
     if (sceneData) {
+      // Read when the material is built, so it has to be in place before the scene.
+      shading.splats.place = look.falls ? (splat) => look.falls!.place(splat) : undefined;
       this.splats.setScene(sceneData);
-      this.mirrorSplats.setScene(sceneData);
+      this.mirrorSplats.setScene(firstSplats(sceneData, look.mirrorSplats));
     }
     const [w, d] = sim.size;
-    const { x0, z0, floorY } = sim.bed;
+    const { x0, z0 } = sim.bed;
     this.surface.geometry.dispose();
     const plane = new THREE.PlaneGeometry(w, d, sim.bed.nx, sim.bed.nz);
     plane.rotateX(-Math.PI / 2);
     plane.translate(x0 + w / 2, 0, z0 + d / 2);
     this.surface.geometry = plane;
-    this.sides.geometry.dispose();
-    this.sides.geometry = createSides(x0, z0, w, d, floorY - 0.12);
     if (this.balls) {
       this.group.remove(this.balls);
       this.balls.geometry.dispose();
@@ -125,10 +183,6 @@ export class WaterView {
     }
     this.balls = this.createBalls(sim.ballAttribute);
     this.group.add(this.balls);
-  }
-
-  setSky(r: number, g: number, b: number): void {
-    this.surfaceColor.sky.value.set(r, g, b);
   }
 
   /** Shows the pouring stream above the hose, or hides it. */
@@ -168,24 +222,28 @@ export class WaterView {
       vWorld.assign(world);
       return cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(world, 1)));
     })();
-    material.colorNode = this.surfaceColor.top(vWorld);
+    material.colorNode = Fn(() => this.surfaceColor.top(vWorld, this.shading.surfaceAt(this.shading.uvAt(vWorld.xz))))();
     return material;
   }
 
-  private createSideMaterial(): MeshBasicNodeMaterial {
+  /** Flat water with wind on it, everywhere the grid does not reach. */
+  private createSkirtMaterial(): MeshBasicNodeMaterial {
     const material = new MeshBasicNodeMaterial();
-    material.side = THREE.FrontSide;
-    const vWorld = varying(vec3(0), 'vSideWorld');
-    const vOut = varying(vec3(0), 'vSideOut');
+    material.side = THREE.DoubleSide;
+    const vWorld = varying(vec3(0), 'vSkirtWorld');
+    const { level, region } = this.shading;
     material.vertexNode = Fn(() => {
-      const outward = attribute<'vec3'>('normal', 'vec3');
-      const crest = this.shading.crest;
-      const world = vec3(positionLocal.x, select(positionLocal.y.greaterThan(0.5), crest, positionLocal.y), positionLocal.z).toVar();
+      const world = vec3(positionLocal.x, level, positionLocal.z).toVar();
       vWorld.assign(world);
-      vOut.assign(outward);
       return cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(world, 1)));
     })();
-    material.colorNode = this.surfaceColor.side(vWorld, vOut);
+    material.colorNode = Fn(() => {
+      const at = vWorld.xz.sub(region.xy);
+      If(at.x.greaterThan(0).and(at.y.greaterThan(0)).and(at.x.lessThan(region.z)).and(at.y.lessThan(region.w)), () => {
+        Discard();
+      });
+      return this.surfaceColor.top(vWorld, vec4(level, 1, 0, 0));
+    })();
     return material;
   }
 
@@ -270,19 +328,22 @@ export class WaterView {
     this.aimMirror(camera);
     this.mirrorSplats.update(this.mirrorCamera, this.mirror.width, this.mirror.height);
 
-    const background = scene.background;
+    const { background, backgroundNode } = scene as BackdropScene;
     const alpha = renderer.getClearAlpha();
     renderer.getClearColor(this.savedColor as never);
     const streaming = this.stream.visible;
     scene.background = null;
+    (scene as BackdropScene).backgroundNode = null;
     renderer.setClearColor(0x000000, 0);
     this.surface.visible = false;
-    this.sides.visible = false;
+    this.skirt.visible = false;
     this.stream.visible = false;
 
     this.shading.pass.value = WATER_PASS.below;
     renderer.setRenderTarget(this.below);
-    renderer.render(scene, wide);
+    // Nothing shows through a murky lake, so its view into the water stays empty.
+    if (this.clear) renderer.render(scene, wide);
+    else renderer.clear();
     // Same place and direction, so the splats keep their order; only the zoom goes back.
     this.splats.update(camera, w, h);
 
@@ -295,11 +356,12 @@ export class WaterView {
     renderer.setRenderTarget(null);
     renderer.setClearColor(this.savedColor, alpha);
     scene.background = background;
+    (scene as BackdropScene).backgroundNode = backgroundNode;
     this.shading.pass.value = WATER_PASS.above;
     this.mirrorSplats.mesh.visible = false;
     this.splats.mesh.visible = true;
     this.surface.visible = true;
-    this.sides.visible = true;
+    this.skirt.visible = this.skirtOn;
     this.stream.visible = streaming;
   }
 
@@ -326,42 +388,10 @@ export class WaterView {
     this.mirrorSplats.dispose();
     this.below.dispose();
     this.mirror.dispose();
-    for (const mesh of [this.surface, this.sides, this.stream, this.balls]) {
+    for (const mesh of [this.surface, this.skirt, this.stream, this.balls]) {
       if (!mesh) continue;
       mesh.geometry.dispose();
       (mesh.material as THREE.Material).dispose();
     }
   }
-}
-
-/** Four upright walls around the water. Vertices with y = 1 are raised to the surface in the shader. */
-function createSides(x0: number, z0: number, w: number, d: number, bottom: number): THREE.BufferGeometry {
-  const corners: [number, number][] = [
-    [x0, z0 + d],
-    [x0 + w, z0 + d],
-    [x0 + w, z0],
-    [x0, z0]
-  ];
-  const outward: [number, number][] = [
-    [0, 1],
-    [1, 0],
-    [0, -1],
-    [-1, 0]
-  ];
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const index: number[] = [];
-  for (let k = 0; k < 4; k++) {
-    const a = corners[k];
-    const b = corners[(k + 1) % 4];
-    const base = positions.length / 3;
-    positions.push(a[0], bottom, a[1], b[0], bottom, b[1], b[0], 1, b[1], a[0], 1, a[1]);
-    for (let v = 0; v < 4; v++) normals.push(outward[k][0], 0, outward[k][1]);
-    index.push(base, base + 1, base + 2, base, base + 2, base + 3);
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  geometry.setIndex(index);
-  return geometry;
 }

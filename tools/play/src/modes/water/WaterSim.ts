@@ -25,19 +25,27 @@ export const BALL_KINDS: Record<BallKind, { index: number; radius: number; densi
 
 /** Only this much of the depth carries waves, which keeps ripples at a natural walking pace. */
 const WAVE_LAYER = 0.16;
-const GRAVITY = 9.81;
+export const GRAVITY = 9.81;
 const MAX_SUBSTEPS = 8;
 
 /** Substeps needed so the fastest wave crosses less than a cell in each one. */
-export function substepsFor(seconds: number, cell: number, pouring = false): number {
+export function substepsFor(seconds: number, cell: number, pouring = false, gravity = GRAVITY): number {
   // Water heaped up under the hose moves in a thicker, faster layer.
-  const speed = Math.sqrt(GRAVITY * (pouring ? WAVE_LAYER + 0.15 : WAVE_LAYER)) + (pouring ? 1.2 : 0.6);
+  const speed = Math.sqrt(gravity * (pouring ? WAVE_LAYER + 0.15 : WAVE_LAYER)) + (pouring ? 1.2 : 0.6);
   return Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil((seconds * speed * Math.SQRT2 * 1.15) / cell)));
 }
 
 export interface WaterSimOptions {
   /** Texels along the longer side of the caustics map. */
   causticTexels?: number;
+  /** Meters per second squared. A scene drawn smaller than life needs less, or its water moves like a toy's. */
+  gravity?: number;
+  /** Meters along the border where waves run out instead of bouncing back, for a lake wider than the grid. */
+  openBorder?: number;
+  /** Strength of the breeze drawn on the surface. */
+  breeze?: number;
+  /** Size of the balls relative to life. */
+  ballScale?: number;
 }
 
 /** Owns the water's GPU buffers and advances them once per frame. */
@@ -48,7 +56,11 @@ export class WaterSim {
   readonly causticMap: StorageTexture;
   readonly ballAttribute: StorageInstancedBufferAttribute;
   readonly bed: BedMap;
+  /** Surface height and whether it is wet, per cell. */
+  readonly seen: GPUBuffer;
   ballCount = 0;
+  /** Trace sunlight onto the bed. Off where the water is too murky to see it. */
+  lightsBed = true;
 
   // Set from outside, read each step.
   targetLevel: number;
@@ -78,6 +90,10 @@ export class WaterSim {
   /** Which of the two depth buffers is current. */
   private front = 0;
   private breezeClock = 0;
+  private readonly gravity: number;
+  private readonly openCells: number;
+  private readonly breeze: number;
+  private readonly ballScale: number;
   private readonly stages: Record<string, { pipeline: GPUComputePipeline; groups: GPUBindGroup[] }>;
   private disposed = false;
 
@@ -85,6 +101,10 @@ export class WaterSim {
     this.device = device;
     this.bed = bed;
     this.targetLevel = bed.floorY;
+    this.gravity = options.gravity ?? GRAVITY;
+    this.openCells = (options.openBorder ?? 0) / bed.dx;
+    this.breeze = options.breeze ?? 1;
+    this.ballScale = options.ballScale ?? 1;
     const { nx, nz, dx } = bed;
     const cells = nx * nz;
 
@@ -115,10 +135,11 @@ export class WaterSim {
     this.surfaceMap = surface.map;
     this.causticMap = caustics.map;
 
-    const bedData = new Float32Array(cells * 2);
+    const bedData = new Float32Array(cells * 4);
     for (let i = 0; i < cells; i++) {
-      bedData[i * 2] = bed.bed[i];
-      bedData[i * 2 + 1] = bed.solid[i];
+      bedData[i * 4] = bed.bed[i];
+      bedData[i * 4 + 1] = bed.sink?.[i] ? -1 : bed.solid[i];
+      bedData[i * 4 + 2] = bed.rim[i];
     }
     const own = (buffer: GPUBuffer) => {
       this.owned.push(buffer);
@@ -135,6 +156,7 @@ export class WaterSim {
     const aux = storage('water-aux', cells * 8);
     const pushed = storage('water-pushed', cells * 4);
     const seen = storage('water-seen', cells * 8);
+    this.seen = seen;
     const fresh = storage('water-fresh', cells * 8);
     this.landed = storage('water-landed', this.causticSize[0] * this.causticSize[1] * 4);
     this.ballsBefore = storage('water-balls-before', MAX_BALLS * BALL_FLOATS * 4);
@@ -239,7 +261,7 @@ export class WaterSim {
     const spec = BALL_KINDS[kind];
     const at = slot ?? Math.min(this.ballCount, MAX_BALLS - 1);
     const data = new Float32Array(BALL_FLOATS);
-    data.set([position[0], position[1], position[2], spec.radius], 0);
+    data.set([position[0], position[1], position[2], spec.radius * this.ballScale], 0);
     data.set([0, 0, 0, spec.density], 4);
     data.set([0.18, 0.1, 0.05, 0.977], 8);
     data[12] = spec.index;
@@ -257,16 +279,24 @@ export class WaterSim {
     this.device.queue.submit([encoder.finish()]);
   }
 
+  /** Starts with the water already standing at `level`, instead of dry. */
+  fill(level: number): void {
+    this.clear();
+    const { bed, sink } = this.bed;
+    const depth = bed.map((h, i) => (sink?.[i] ? 0 : Math.max(0, level - h)));
+    this.device.queue.writeBuffer(this.depth[this.front], 0, depth);
+  }
+
   /** Encodes one frame. `seconds` of 0 redraws the maps without moving anything. */
   encode(encoder: GPUCommandEncoder, seconds: number, timing?: GPUComputePassTimestampWrites): void {
     if (this.disposed) return;
     const { nx, nz, x0, z0, dx, floorY } = this.bed;
-    const substeps = seconds > 0 ? substepsFor(seconds, dx, this.hoseRate > 0) : 0;
+    const substeps = seconds > 0 ? substepsFor(seconds, dx, this.hoseRate > 0, this.gravity) : 0;
     const u = this.paramsU32;
     const f = this.paramsF32;
     u.set([nx, nz, this.ballCount, 0], 0);
     f.set([x0, z0, dx, substeps > 0 ? seconds / substeps : 0], 4);
-    f.set([GRAVITY, WAVE_LAYER, 0.12, 0.0016], 8);
+    f.set([this.gravity, WAVE_LAYER, 0.12, 0.0016], 8);
     f.set([this.hose[0], this.hose[1], this.hose[2], this.hoseRate], 12);
     f.set([Math.max(floorY, this.targetLevel), this.pullUp, this.pullDown, seconds], 16);
     f.set(this.touch, 20);
@@ -274,6 +304,7 @@ export class WaterSim {
     u.set([this.causticSize[0], this.causticSize[1], this.photonCount[0], this.photonCount[1]], 28);
     this.breezeClock += seconds;
     f.set([this.texel, this.photonSpacing, this.margin, this.breezeClock], 32);
+    f.set([this.openCells, this.breeze, 0, 0], 36);
     this.device.queue.writeBuffer(this.paramsBuffer, 0, this.params);
 
     if (seconds > 0 && this.ballCount > 0) {
@@ -302,7 +333,7 @@ export class WaterSim {
     }
     run('extend', gx, gz);
     run('publish', gx, gz);
-    run('photons', Math.ceil(this.photonCount[0] / 8), Math.ceil(this.photonCount[1] / 8));
+    if (this.lightsBed) run('photons', Math.ceil(this.photonCount[0] / 8), Math.ceil(this.photonCount[1] / 8));
     run('resolve', Math.ceil(this.causticSize[0] / 8), Math.ceil(this.causticSize[1] / 8));
     pass.end();
   }
