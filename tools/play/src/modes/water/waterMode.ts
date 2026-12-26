@@ -36,6 +36,7 @@ const MIN_FLOOR_COVER = 0.25;
 /** Ways water can take down a spring. */
 const SPRING_PATHS = 1_600;
 const SPRING_CELLS = 320;
+const NOTICE_SECONDS = 6;
 /** Seconds the drain stays open after the depth is lowered. */
 const DRAIN_SECONDS = 4;
 
@@ -85,9 +86,22 @@ export async function createWaterMode(host: PlayModeHost): Promise<PlayModeContr
   if (!device) throw new Error('Water mode requires WebGPU compute.');
 
   const asked = new URLSearchParams(window.location.search).get('scene');
+  /** A message that holds the status line, which is otherwise rewritten all the time. */
+  let notice: { readonly text: string; readonly until: number } | null = null;
+  const say = (text: string, seconds = Infinity) => {
+    notice = { text, until: performance.now() + seconds * 1000 };
+    host.setStatus(text);
+    return notice;
+  };
+  const labelOf = (key: WaterSceneKey) => WATER_SCENES.find((s) => s.key === key)!.label;
   const load = async (key: WaterSceneKey) => {
-    host.setStatus(`Loading ${WATER_SCENES.find((s) => s.key === key)!.label}…`);
-    return loadWaterSetup(key);
+    const loading = say(`Loading ${labelOf(key)}…`);
+    try {
+      return await loadWaterSetup(key);
+    } finally {
+      // A newer choice may have put up its own message.
+      if (notice === loading) notice = null;
+    }
   };
   const first = (isWaterSceneKey(asked) ? await load(asked) : null) ?? (await load('sr22')) ?? (await load('atelier'))!;
   if (host.isCancelled()) return createCancelledController('water', 'Water');
@@ -318,6 +332,9 @@ export async function createWaterMode(host: PlayModeHost): Promise<PlayModeContr
   };
 
   show(setup);
+  if (isWaterSceneKey(asked) && setup.key !== asked) {
+    say(`${labelOf(asked)} is not available here. This is ${setup.name}.`, NOTICE_SECONDS);
+  }
 
   /** Loads and shows a built-in scene. The one on screen keeps running until it is ready. */
   const open = async (key: WaterSceneKey): Promise<boolean> => {
@@ -325,7 +342,7 @@ export async function createWaterMode(host: PlayModeHost): Promise<PlayModeContr
     const next = await load(key);
     if (disposed || change !== changes) return false;
     if (next) show(next);
-    else host.setStatus('That scene is not available here.');
+    else say(`${labelOf(key)} is not available here.`, NOTICE_SECONDS);
     return next !== null;
   };
 
@@ -462,20 +479,23 @@ export async function createWaterMode(host: PlayModeHost): Promise<PlayModeContr
       const parsed = parseSplatFile(buffer, file.name, { normalize: true, flipY: true });
       show(customWaterSetup(file.name.replace(/\.(ply|splat)$/i, ''), parsed));
     },
-    getStatusParts: () => [
-      'Water',
-      setup.name,
-      `${(setup.scene.count / 1000).toFixed(0)}k splats`,
-      setup.lake
-        ? lakeStatus()
-        : setup.spring
-          ? `${(depth * setup.spring.shape.litersPerSecond).toFixed(1)} liters a second`
-          : floorFound
-            ? `${poured.toFixed(1)} m³`
-            : 'No level floor found. Water needs a scan that stands upright.',
-      `${sim.bed.nx}×${sim.bed.nz} grid`,
-      ...(sim.ballCount > 0 ? [`${sim.ballCount} ${sim.ballCount === 1 ? 'ball' : 'balls'}`] : [])
-    ],
+    getStatusParts: () => {
+      if (notice && performance.now() < notice.until) return [notice.text];
+      return [
+        'Water',
+        setup.name,
+        `${(setup.scene.count / 1000).toFixed(0)}k splats`,
+        setup.lake
+          ? lakeStatus()
+          : setup.spring
+            ? `${(depth * setup.spring.shape.litersPerSecond).toFixed(1)} liters a second`
+            : floorFound
+              ? `${poured.toFixed(1)} m³`
+              : 'No level floor found. Water needs a scan that stands upright.',
+        `${sim.bed.nx}×${sim.bed.nz} grid`,
+        ...(sim.ballCount > 0 ? [`${sim.ballCount} ${sim.ballCount === 1 ? 'ball' : 'balls'}`] : [])
+      ];
+    },
     getSceneSlug: () => `water-${setup.key}`,
     getState: () => ({
       scene: setup.name,
