@@ -2,7 +2,7 @@ import type { ToolCommandRegistry } from '@splat-tools/contracts';
 import { createFileTray } from './fileTray';
 import './style.css';
 
-type ToolId = 'inspect' | 'merge' | 'sky' | 'colliders' | 'flight' | 'play';
+type ToolId = 'inspect' | 'merge' | 'sky' | 'physics' | 'flight' | 'play';
 type RouteId = 'home' | ToolId;
 
 declare global {
@@ -13,7 +13,7 @@ declare global {
 
 const SITES = ['splatsviewer.com', 'monroes.space', 'monroes.tech', 'monroes.info'] as const;
 
-/** Workflow order: audit → align → clean → collide → fly → play. Drives the switcher and the home grid. */
+/** Workflow order: audit → align → clean → physics → fly → play. Drives the switcher and the home grid. */
 const TOOLS: readonly (readonly [ToolId, string, string, string, string])[] = [
   [
     'inspect',
@@ -37,10 +37,10 @@ const TOOLS: readonly (readonly [ToolId, string, string, string, string])[] = [
     '<path d="M44 62a76 46 0 0 1 152 0" stroke="#38bdf8" stroke-width="1.6" fill="#38bdf8" fill-opacity=".1"/><path d="M44 62h152" stroke="#94a3b8" stroke-opacity=".5" stroke-dasharray="3 3"/><path d="M60 62l26-16 20 8 28-14 26 22" stroke="#4ade80" stroke-width="1.4" stroke-opacity=".8"/>'
   ],
   [
-    'colliders',
-    'Colliders',
+    'physics',
+    'Physics',
     'colliders.json',
-    'Hull · Glass · Clearance',
+    'Solid · Water · Try',
     '<g stroke="#38bdf8" stroke-width="1.5"><path d="M74 30l46-19 46 19v31l-46 17-46-17zM74 30l46 19 46-19M120 49v29"/><path stroke="#4ade80" stroke-dasharray="4 3" d="M74 61l46-19 46 19M120 11v31"/></g>'
   ],
   [
@@ -99,13 +99,15 @@ const LOADERS: Record<ToolId, () => Promise<Mount>> = {
   inspect: () => import('@splat-tools/inspect').then(m => m.mountInspectTool),
   merge: () => import('@splat-tools/merge').then(m => m.mountMergeTool),
   sky: () => import('../../../tools/sky/src/index').then(m => m.mountSkyTool),
-  colliders: () => import('../../../tools/colliders/src/index').then(m => m.mountColliders),
+  physics: () => import('../../../tools/physics/src/index').then(m => m.mountPhysics),
   flight: () => import('@splat-tools/flight').then(m => m.mountFlightTool),
   play: () => import('@splat-tools/play').then(m => m.mountPlayTool)
 };
 
 function resolveRoute(pathname: string): RouteId {
-  const id = pathname.split('/')[1] as ToolId;
+  const name = pathname.split('/')[1];
+  // Its old name, still in bookmarks and links.
+  const id = (name === 'colliders' ? 'physics' : name) as ToolId;
   return Object.hasOwn(LOADERS, id) ? id : 'home';
 }
 
@@ -145,6 +147,7 @@ function boot(): void {
   async function mountRoute(next: RouteId): Promise<void> {
     const epoch = ++mountEpoch;
     route = next;
+    if (next !== 'home' && window.location.pathname.split('/')[1] !== next) window.history.replaceState({}, '', `/${next}${window.location.search}`);
     if (handoff?.tool !== next) handoff = undefined;
     unmountCurrent?.();
     unmountCurrent = null;

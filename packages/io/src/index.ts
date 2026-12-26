@@ -11,3 +11,4 @@ export * from './spillWall';
 export * from './clearWater';
 export * from './scanShell';
 export * from './waterBody';
+export * from './pick';

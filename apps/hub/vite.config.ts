@@ -40,7 +40,7 @@ export default defineConfig({
           if (id.includes('/tools/flight/')) return 'tool-flight';
           if (id.includes('/tools/inspect/')) return 'tool-inspect';
           if (id.includes('/tools/sky/')) return 'tool-sky';
-          if (id.includes('/tools/colliders/')) return 'tool-colliders';
+          if (id.includes('/tools/physics/')) return 'tool-physics';
           if (id.includes('/packages/ui/')) return 'ui-chrome';
           if (id.includes('/apps/hub/src/tray')) return 'tray-panel';
           if (id.includes('/packages/viewer/')) return 'pkg-viewer';

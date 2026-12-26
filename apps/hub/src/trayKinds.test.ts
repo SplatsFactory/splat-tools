@@ -17,7 +17,7 @@ describe('trayKind', () => {
 });
 
 describe('TRAY_TARGETS', () => {
-  const routes = ['inspect', 'merge', 'sky', 'colliders', 'flight', 'play'];
+  const routes = ['inspect', 'merge', 'sky', 'physics', 'flight', 'play'];
 
   it('only hands files to real tool routes', () => {
     for (const targets of Object.values(TRAY_TARGETS)) {
@@ -26,14 +26,14 @@ describe('TRAY_TARGETS', () => {
   });
 
   it('routes a saved collider set to the tools that consume it', () => {
-    expect(TRAY_TARGETS.colliders).toEqual(['play', 'flight']);
-    expect(TRAY_TARGETS.flight).toContain('colliders');
+    expect(TRAY_TARGETS.colliders).toEqual(['physics', 'play', 'flight']);
+    expect(TRAY_TARGETS.flight).toContain('physics');
     expect(TRAY_TARGETS.session).toEqual(['merge']);
   });
 
   it('never offers a tool a file it cannot parse', () => {
     // /merge, /sky and /inspect read .ply only; .splat goes to the three.js tools.
-    expect(TRAY_TARGETS.splat).toEqual(['colliders', 'flight', 'play']);
+    expect(TRAY_TARGETS.splat).toEqual(['physics', 'flight', 'play']);
     expect(TRAY_TARGETS.file).toEqual([]);
   });
 });

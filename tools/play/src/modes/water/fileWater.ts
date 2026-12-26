@@ -1,5 +1,6 @@
 import type { ColliderDocumentV1, WaterBodyV1 } from '@splat-tools/contracts';
-import { OVERFLOW, columnAt, dropHeight, prepareWater, scanExtent, type ScanExtent, type Spill, type SplatCloud } from '@splat-tools/io';
+import { columnAt, dropHeight, isOutdoors, levelRange, lipOf, prepareWater, scanExtent, scanShape, type ScanExtent, type Spill, type SplatCloud } from '@splat-tools/io';
+import { OUTDOORS } from '../../splat/backdrop';
 import type { GaussianSplatScene } from '../../splat/types';
 import { waterRegion } from './shoreBed';
 import type { WaterSetup } from './waterScenes';
@@ -103,19 +104,6 @@ function standingIn(cloud: SplatCloud, body: WaterBodyV1, long: number): (x: num
   };
 }
 
-/** Ends of the level slider, for a body as it was scanned. */
-export function levelRange(body: WaterBodyV1, spill: Spill | null): [number, number] {
-  const { scannedLevel, floorY } = body;
-  const depth = scannedLevel - floorY;
-  if (!spill || !body.spill) return [floorY + depth * 0.15, scannedLevel + depth * 0.6];
-  const lip = Math.min(...body.spill.line.map((p) => p[1]));
-  const over = Math.max(1e-4, dropHeight(spill.wall) * OVERFLOW);
-  return [lip - over * 1.5, lip + over * 3];
-}
-
-/** Where water stands over: the lowest point of the edge. */
-export const lipOf = (body: WaterBodyV1): number | undefined => body.spill && Math.min(...body.spill.line.map((p) => p[1]));
-
 /** Sets up the water that a file says a scan has. `which` picks one body when there are more. */
 export function fileWaterSetup(name: string, scan: GaussianSplatScene, document: ColliderDocumentV1, which = 0): WaterSetup | null {
   const saved = document.water?.[which];
@@ -137,15 +125,16 @@ export function fileWaterSetup(name: string, scan: GaussianSplatScene, document:
   const [low, high] = levelRange(body, spill);
   const drop = spill ? dropHeight(spill.wall) : long * 0.11;
   const { clarity } = body;
+  const outdoors = isOutdoors(scanShape(full));
   return {
     key: 'custom',
     name,
     scene: { ...full, ...biggestFirst(cloud) },
     depth,
     depths: [low - body.floorY, high - body.floorY],
-    sky: [0.62, 0.74, 0.86],
-    outdoors: spill !== null,
-    exposure: spill ? 0.72 : 1,
+    sky: OUTDOORS.sky,
+    outdoors,
+    exposure: outdoors ? OUTDOORS.exposure : 1,
     sunAzimuthDeg: 60,
     metersPerUnit,
     lake: { region, shore: body.outline, floorY: body.floorY, spill: spill ?? undefined, standing: standingIn(cloud, body, long) },

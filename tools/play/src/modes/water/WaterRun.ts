@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { WebGPURenderer } from 'three/webgpu';
+import { outdoorBackdrop, type BackdropScene } from '../../splat/backdrop';
 import type { WebGPUSplatOptions } from '../../splat/WebGPUSplatMesh';
 import { bedAt, buildBedMap, clearestSpot, hoseArea, levelFloorCover, volumeAtLevel, type BedMap } from './bedMap';
 import { Falls } from './Falls';
@@ -9,7 +10,7 @@ import { Spring } from './Spring';
 import { buildSpringBed, traceRun } from './springRun';
 import { gravityFor, type WaterSetup } from './waterScenes';
 import { GRAVITY, WaterSim, type BallKind } from './WaterSim';
-import { WaterView, outdoorBackdrop, type BackdropScene, type WaterLook } from './WaterView';
+import { WaterView, type WaterLook } from './WaterView';
 import { MAX_BALLS } from './waterWgsl';
 
 /** Grid cells along the longer side of the water. */

@@ -1,8 +1,8 @@
 import type { Vec3, WaterBodyV1 } from '@splat-tools/contracts';
 import { clearWater, type SplatCloud } from './clearWater';
 import type { SplatCloudForCollision } from './collisionHull';
-import { findShore, scanExtent, type Point2, type ScanExtent } from './shore';
-import { dropHeight, edgeOf, readSpillWall, type Spill } from './spillWall';
+import { findShore, scanExtent, type Point2, type ScanExtent, type Shore } from './shore';
+import { dropHeight, edgeOf, insideOutline, readSpillWall, type Spill } from './spillWall';
 
 /** How deep water is where no one can see its bottom, as a share of the scan. */
 const DEPTH = 0.034;
@@ -12,6 +12,33 @@ export const OVERFLOW = 0.02;
 const DRY_RISE = 0.025;
 const POOL_POINTS = 12;
 const POOL_RADIUS = 0.06;
+/** How far a scanned surface strays from level, as a share of the scan. */
+const STRAY = 0.0085;
+/** How far from an edge that water runs over its height is read, as a share of the scan. */
+const BY_THE_EDGE = 0.17;
+
+/**
+ * Usual height of the water in a shore. A scanned surface bulges here and there, and has far more
+ * splats in some spots than in others, so every patch of it gets one vote. Where water runs over an
+ * edge only the part by that edge counts.
+ */
+function stillLevel({ count, positions, opacities }: SplatCloudForCollision, { outline, spill }: Shore, about: number, long: number): number {
+  const cell = long * 0.012;
+  const patches = new Map<string, number[]>();
+  for (let i = 0; i < count; i++) {
+    const [x, y, z] = [positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]];
+    if (opacities[i] < 0.1 || Math.abs(y - about) > long * STRAY) continue;
+    if (spill && !spill.some((p) => Math.hypot(p[0] - x, p[1] - z) <= long * BY_THE_EDGE)) continue;
+    if (!insideOutline(outline, x, z)) continue;
+    const key = `${Math.floor(x / cell)},${Math.floor(z / cell)}`;
+    const patch = patches.get(key);
+    if (patch) patch.push(y);
+    else patches.set(key, [y]);
+  }
+  const middle = (v: number[]) => v.sort((a, b) => a - b)[v.length >> 1];
+  const votes = [...patches.values()].filter((v) => v.length >= 3).map(middle);
+  return votes.length < 5 ? about : middle(votes);
+}
 
 /** Starts a body of water from one point on it. Off the water that is a round pool to shape by hand. */
 export function startWater(
@@ -22,8 +49,13 @@ export function startWater(
   extent: ScanExtent = scanExtent(cloud)
 ): { body: WaterBodyV1; found: boolean } {
   const { long } = extent;
-  const shore = findShore(cloud, at, extent);
-  const level = at[1];
+  let shore = findShore(cloud, at, extent);
+  let level = at[1];
+  for (let pass = 0; shore && pass < 2; pass++) {
+    // Where someone clicks should not matter: read the height off the lake, then look again.
+    level = stillLevel(cloud, shore, level, long);
+    shore = findShore(cloud, [at[0], level, at[2]], extent) ?? shore;
+  }
   const pool = Array.from({ length: POOL_POINTS }, (_, k): Point2 => {
     const a = (k / POOL_POINTS) * Math.PI * 2;
     return [at[0] + Math.cos(a) * long * POOL_RADIUS, at[2] + Math.sin(a) * long * POOL_RADIUS];
@@ -75,6 +107,19 @@ export function spillOf(cloud: SplatCloudForCollision, body: WaterBodyV1, extent
   }
   return { edge, wall };
 }
+
+/** Ends of the level slider, for a body as it was scanned. */
+export function levelRange(body: WaterBodyV1, spill: Spill | null): [number, number] {
+  const { scannedLevel, floorY } = body;
+  const depth = scannedLevel - floorY;
+  const lip = lipOf(body);
+  if (!spill || lip === undefined) return [floorY + depth * 0.15, scannedLevel + depth * 0.6];
+  const over = Math.max(1e-4, dropHeight(spill.wall) * OVERFLOW);
+  return [lip - over * 1.5, lip + over * 3];
+}
+
+/** The lowest point of the edge a body runs over. */
+export const lipOf = (body: WaterBodyV1): number | undefined => body.spill && Math.min(...body.spill.line.map((p) => p[1]));
 
 export interface ReadyWater {
   readonly body: WaterBodyV1;

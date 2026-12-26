@@ -18,7 +18,6 @@ import {
   mix,
   mod,
   normalView,
-  normalWorld,
   normalize,
   positionLocal,
   select,
@@ -31,6 +30,7 @@ import {
   vec3,
   vec4
 } from 'three/tsl';
+import type { BackdropScene } from '../../splat/backdrop';
 import { WebGPUSplatMesh, type WebGPUSplatOptions } from '../../splat/WebGPUSplatMesh';
 import type { GaussianSplatScene } from '../../splat/types';
 import { MAX_BALLS } from './waterWgsl';
@@ -62,18 +62,6 @@ export interface WaterLook {
 
 function firstSplats(scene: GaussianSplatScene, count = scene.count): GaussianSplatScene {
   return count >= scene.count ? scene : { ...scene, count };
-}
-
-/** `WebGPURenderer` reads this from the scene; the scene type does not list it. */
-export type BackdropScene = THREE.Scene & { backgroundNode?: unknown };
-
-/** Sky above the horizon and deep shade under it, so gaps between leaves stay dark from above. */
-export function outdoorBackdrop([r, g, b]: WaterLook['sky']) {
-  // The backdrop is a sphere seen from inside, so its normals point at the camera.
-  const up = normalize(normalWorld).y.negate();
-  const shade = vec3(0.012, 0.026, 0.014);
-  const sky = mix(vec3(r, g, b).mul(1.05), vec3(r * 0.5, g * 0.68, b * 0.95), smoothstep(0.05, 0.6, up));
-  return mix(shade, sky, smoothstep(0, 0.09, up));
 }
 
 /** Size of the mirror image relative to the screen. */
@@ -379,6 +367,10 @@ export class WaterView {
     m.near = camera.near;
     m.far = camera.far;
     m.coordinateSystem = camera.coordinateSystem;
+    // Seen from under the water left and right swap, and so does a view shifted beside a panel.
+    const { view } = camera;
+    if (view?.enabled) m.setViewOffset(view.fullWidth, view.fullHeight, -view.offsetX, view.offsetY, view.width, view.height);
+    else m.clearViewOffset();
     m.position.set(e[12], 2 * level - e[13], e[14]);
     m.up.set(e[4], -e[5], e[6]);
     m.lookAt(e[12] - e[8], 2 * level - (e[13] - e[9]), e[14] - e[10]);

@@ -15,11 +15,11 @@ export function trayKind(name: string): TrayKind {
 
 /** Tool routes that can open each kind, in workflow order. Drives the tray's "Open in" handoff. */
 export const TRAY_TARGETS: Record<TrayKind, readonly string[]> = {
-  ply: ['inspect', 'merge', 'sky', 'colliders', 'flight', 'play'],
-  splat: ['colliders', 'flight', 'play'],
+  ply: ['inspect', 'merge', 'sky', 'physics', 'flight', 'play'],
+  splat: ['physics', 'flight', 'play'],
   sog: ['inspect'],
-  colliders: ['play', 'flight'],
-  flight: ['flight', 'colliders'],
+  colliders: ['physics', 'play', 'flight'],
+  flight: ['flight', 'physics'],
   session: ['merge'],
   json: ['inspect'],
   file: []

@@ -46,8 +46,11 @@ function flatFloor(cloud: SplatCloudForCollision, { min, max, long }: ScanExtent
   return best >= heights.length * FLOOR_SHARE && at <= heights.length * LOWER_SHARE ? heights[at + (best >> 1)] : null;
 }
 
+/** Scans that stand on a flat floor were made in a room, a hangar or on tarmac. The rest are landscapes. */
+export const isOutdoors = (shape: ScanShape): boolean => shape.floor === null;
+
 /** Gap fill that suits a scan: enough to close glass indoors, close to nothing where leaves leave gaps. */
-export const defaultFill = (shape: ScanShape): number => (shape.floor === null ? 0.004 : 0.018);
+export const defaultFill = (shape: ScanShape): number => (isOutdoors(shape) ? 0.004 : 0.018);
 
 /**
  * Shell settings that cover a whole scan. `detail` is the number of blocks along its longest side,
@@ -59,7 +62,7 @@ export function shellOptions(shape: ScanShape, detail: number, fill: number): Sp
   return {
     voxelSize: long / detail,
     // The floor itself becomes a plane. Uneven ground is part of the shell.
-    minY: floor === null ? -Infinity : floor + long * 0.009,
+    minY: floor === null ? -Infinity : floor + long * 0.0135,
     closingRadiusMeters: long * fill,
     bounds: { min: [min[0] - pad, min[1] - pad, min[2] - pad], max: [max[0] + pad, max[1] + pad, max[2] + pad] },
     maxVoxels: 8_000_000,

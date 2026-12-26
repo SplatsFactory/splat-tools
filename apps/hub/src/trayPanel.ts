@@ -138,7 +138,7 @@ export function mountTrayPanel(opts: TrayPanelOptions): { toggle(): void; peek(f
       {
         name: 'open_in',
         title: 'Open tray file in a tool',
-        description: 'Hand a tray file to a tool route (inspect, merge, sky, colliders, flight, play); the tool loads it on mount.',
+        description: 'Hand a tray file to a tool route (inspect, merge, sky, physics, flight, play); the tool loads it on mount.',
         agent: true,
         inputSchema: {
           type: 'object',
