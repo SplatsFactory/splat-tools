@@ -95,13 +95,14 @@ export class GpuPassTimer<Slot extends string = string> {
   }
 }
 
-/** Passes of the deforming-splat pipeline (Cloth and Squish). */
-export type SplatPassSlot = 'project' | 'sort' | 'gather';
-export const SPLAT_PASS_SLOTS: readonly SplatPassSlot[] = ['project', 'sort', 'gather'];
+/** Passes of the deforming-splat pipeline (Cloth and Squish), and the Water simulation. */
+export type SplatPassSlot = 'project' | 'sort' | 'gather' | 'water';
+export const SPLAT_PASS_SLOTS: readonly SplatPassSlot[] = ['project', 'sort', 'gather', 'water'];
 
 /** `FramePerf` series name for each timed pass. */
 export const SPLAT_PASS_SERIES: Record<SplatPassSlot, string> = {
   project: 'gpuProject',
   sort: 'gpuSort',
-  gather: 'gpuGather'
+  gather: 'gpuGather',
+  water: 'gpuWater'
 };

@@ -78,7 +78,7 @@ try:
     wait_for("document.body.innerText.includes('5 bodies')")
     checkpoint('Silk')
     if '--stage-only' not in sys.argv:
-        for name, action in [('Cloth', 'Curtain'), ('Squish', 'Rubber'), ('Stage', 'Shell Wire')]:
+        for name, action in [('Cloth', 'Curtain'), ('Squish', 'Rubber'), ('Water', 'Atelier'), ('Stage', 'Shell Wire')]:
             click(name)
             click(action)
             time.sleep(1.5)
@@ -88,6 +88,9 @@ try:
                 click('Bounce')
             if name == 'Cloth':
                 click('Gust')
+            if name == 'Water':
+                click('Beach Ball')
+                wait_for("document.body.innerText.includes('1 ball ')")
             if '--pictures' in sys.argv:
                 rpc('tools/call',dict(name='screenshot',arguments={'savePath':'/tmp/nedo-'+name+'.png'}))
         js("document.querySelector('[data-route=colliders]').click()")

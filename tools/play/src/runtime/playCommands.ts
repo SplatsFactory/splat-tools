@@ -149,11 +149,11 @@ export function createPlayCommandRegistry(ctx: PlayCommandContext): ToolCommandR
     {
       name: 'setMode',
       title: 'Switch Play Physics Mode',
-      description: 'Lazily switch between Stage ("stage"), Splat Cloth ("cloth"), and Tet-Cage Soft Bodies ("tet" / "squish").',
+      description: 'Lazily switch between Stage ("stage"), Splat Cloth ("cloth"), Tet-Cage Soft Bodies ("tet" / "squish") and Water ("water").',
       inputSchema: {
         type: 'object',
         properties: {
-          mode: { type: 'string', enum: ['stage', 'cloth', 'tet', 'squish'] }
+          mode: { type: 'string', enum: ['stage', 'cloth', 'tet', 'squish', 'water'] }
         },
         required: ['mode']
       },
@@ -498,6 +498,63 @@ export function createPlayCommandRegistry(ctx: PlayCommandContext): ToolCommandR
       description: 'Apply a diagonal toss impulse to the active soft body.',
       inputSchema: { type: 'object', properties: {} },
       run: () => dispatchModeCommand('tet', 'tossTet')
+    },
+
+    // ── Water commands ──
+    {
+      name: 'setWaterScene',
+      title: 'Select Water Scene',
+      description: 'Flood the SR-22 scan ("sr22") or the Atelier room ("atelier").',
+      inputSchema: {
+        type: 'object',
+        properties: { scene: { type: 'string', enum: ['sr22', 'atelier'] } },
+        required: ['scene']
+      },
+      run: (args) => dispatchModeCommand('water', 'setWaterScene', args)
+    },
+    {
+      name: 'setWaterParams',
+      title: 'Update Water',
+      description: 'Set water depth in meters, sun height in degrees, and whether caustics are drawn.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          depth: { type: 'number', minimum: 0, maximum: 1.2 },
+          sunDeg: { type: 'number', minimum: 20, maximum: 85 },
+          caustics: { type: 'boolean' }
+        }
+      },
+      run: (args) => dispatchModeCommand('water', 'setWaterParams', args)
+    },
+    {
+      name: 'splashWater',
+      title: 'Splash',
+      description: 'Push the water down at a spot, as a click on the water does.',
+      inputSchema: {
+        type: 'object',
+        properties: { x: { type: 'number' }, z: { type: 'number' }, strength: { type: 'number' } }
+      },
+      run: (args) => dispatchModeCommand('water', 'splashWater', args)
+    },
+    {
+      name: 'dropWaterBall',
+      title: 'Drop a Ball in the Water',
+      description: 'Drop a floating "beach" ball or "buoy", or a "steel" ball that sinks.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: ['beach', 'buoy', 'steel'] },
+          center: { type: 'array', items: { type: 'number' } }
+        }
+      },
+      run: (args) => dispatchModeCommand('water', 'dropWaterBall', args)
+    },
+    {
+      name: 'resetWater',
+      title: 'Reset Water',
+      description: 'Drain everything, remove the balls and pour again.',
+      inputSchema: { type: 'object', properties: {} },
+      run: () => dispatchModeCommand('water', 'resetWater')
     }
   ]);
 }

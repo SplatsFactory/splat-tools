@@ -11,8 +11,8 @@ import {
   type PlayModeHost
 } from '../runtime/modeTypes';
 import { DEFAULT_ATELIER_LAYOUT, type GaussianSplatScene } from '../splat/types';
-import { generateAtelierSplatStage } from '../splat/proceduralStage';
-import { parseDotSplat, parseSplatFile } from '../splat/loaders';
+import { getAtelierScene, getSr22Scene } from '../splat/demoScenes';
+import { parseSplatFile } from '../splat/loaders';
 import { WebGPUSplatMesh } from '../splat/WebGPUSplatMesh';
 import { NedoDynamicStage } from '../stage/NedoDynamicStage';
 import type { ProxyDebugMode } from '../stage/ProxyColliderSystem';
@@ -21,9 +21,6 @@ import {
   createSr22GlassPane,
   type Sr22GlassPresetKey
 } from '../stage/manualPanes';
-
-let cachedSr22Scene: GaussianSplatScene | null | undefined;
-let cachedAtelierScene: GaussianSplatScene | null = null;
 
 /**
  * Deterministically decimates a splat scene to at most `maxCount` splats by visual weight
@@ -86,31 +83,6 @@ export function decimateSplatScene(
     opacities: outOpacities,
     bounds: scene.bounds
   };
-}
-
-async function getSr22Scene(): Promise<GaussianSplatScene | null> {
-  if (cachedSr22Scene !== undefined) return cachedSr22Scene;
-  try {
-    const res = await fetch('/demos/sr-22.splat', { credentials: 'same-origin' });
-    if (res.ok) {
-      const buf = await res.arrayBuffer();
-      cachedSr22Scene = parseDotSplat(buf, 'Cirrus SR-22 · Flying Changes Farm', {
-        normalize: false
-      });
-      return cachedSr22Scene;
-    }
-  } catch {
-    // Fall back to procedural Atelier scene when demo asset is unavailable
-  }
-  cachedSr22Scene = null;
-  return null;
-}
-
-function getAtelierScene(): GaussianSplatScene {
-  if (!cachedAtelierScene) {
-    cachedAtelierScene = generateAtelierSplatStage(DEFAULT_ATELIER_LAYOUT, 28000);
-  }
-  return cachedAtelierScene;
 }
 
 export async function createStageMode(host: PlayModeHost): Promise<PlayModeController> {

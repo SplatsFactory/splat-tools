@@ -15,7 +15,7 @@ Canonical repo rules for every interactive harness working in `splat-tools` (`to
 
 After building, serve apps/hub/dist with its _headers and SPA fallback (e.g. Wrangler dev).
 Run `python3 scripts/safari-play.py http://127.0.0.1:8787` or substitute the deployed origin.
-The isolated Safari tab should load SR-22, add silk, switch Cloth → Squish → Stage,
+The isolated Safari tab should load SR-22, add silk, switch Cloth → Squish → Water → Stage,
 then import three colliders from the editor through the Tray with no console errors.
 Use `--stage-only` after the origin to isolate startup/CSP failures. Safari must already
 permit remote automation; the script does not change settings. If it times out waiting for

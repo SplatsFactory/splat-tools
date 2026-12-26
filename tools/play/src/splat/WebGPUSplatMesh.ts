@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MeshBasicNodeMaterial } from 'three/webgpu';
+import { MeshBasicNodeMaterial, type Node } from 'three/webgpu';
 import {
   Discard,
   Fn,
@@ -33,7 +33,20 @@ import type { GaussianSplatScene } from './types';
 import { SplatDepthSorter, type SplatSortThread } from './SplatDepthSorter';
 import { SPLAT_TEXELS, packSplatData } from './splatDataTexture';
 
+/**
+ * Lets a mode light or clip static splats. Nodes run inside the splat material, once per pixel, so
+ * detail finer than a splat survives. Without it the material is unchanged.
+ */
+export interface SplatShading {
+  /** Vertex stage: return true to skip a splat outright. `reach` is how far it extends in meters. */
+  cull?(center: Node<'vec3'>, reach: Node<'float'>): Node<'bool'>;
+  /** Fragment stage: the color of this splat at `world`. May call `Discard()`. */
+  shade(world: Node<'vec3'>, color: Node<'vec3'>): Node<'vec3'>;
+}
+
 export interface WebGPUSplatOptions {
+  /** Per-pixel lighting and clipping. */
+  shading?: SplatShading;
   /** Multiplier on splat covariance scales (default 1.0). */
   splatScale?: number;
   /** Multiplier on splat opacity (default 1.0). */
@@ -78,6 +91,7 @@ export class WebGPUSplatMesh {
   private dataTexture!: THREE.DataTexture;
   private dataWidthShift = 12;
   private readonly maxTextureSize: number;
+  private readonly shading: SplatShading | null;
 
   // TSL uniforms updated each frame from camera + UI
   private readonly uViewRow0 = uniform(new THREE.Vector3(1, 0, 0));
@@ -113,6 +127,7 @@ export class WebGPUSplatMesh {
     this.uMaxRadiusPx.value = options.maxRadiusPx ?? 420.0;
 
     this.maxTextureSize = options.maxTextureSize ?? 8192;
+    this.shading = options.shading ?? null;
 
     // Base unit quad [-1, 1]^2 (2 triangles, 4 vertices)
     this.geometry = new THREE.InstancedBufferGeometry();
@@ -195,6 +210,8 @@ export class WebGPUSplatMesh {
 
     const vQuad = varying(vec2(0.0, 0.0), 'vSplatQuad');
     const vColorOpacity = varying(vec4(1.0, 1.0, 1.0, 1.0), 'vSplatColorOpacity');
+    const shading = this.shading;
+    const vWorld = shading ? varying(vec3(0.0, 0.0, 0.0), 'vSplatWorld') : null;
 
     const uViewRow0 = this.uViewRow0;
     const uViewRow1 = this.uViewRow1;
@@ -223,7 +240,11 @@ export class WebGPUSplatMesh {
       const opacity = aColorOpacity.w.mul(uOpacityScale);
       const invisible = opacity.lessThan(0.008);
 
-      const culled = behind.or(outFrustum).or(invisible);
+      let culled = behind.or(outFrustum).or(invisible);
+      if (shading?.cull) {
+        const reach = sqrt(aCovA.x.add(aCovB.x).add(aCovB.z)).mul(uSplatScale).mul(2.8);
+        culled = culled.or(shading.cull(aCenter, reach));
+      }
 
       // Distance in front of camera (positive z = -viewCenter.z)
       const z = max(float(0.08), viewCenter.z.negate());
@@ -316,6 +337,20 @@ export class WebGPUSplatMesh {
       const pxOffset = majorAxis.mul(q.x.mul(r1)).add(minorAxis.mul(q.y.mul(r2)));
       const ndcOffset = pxOffset.mul(vec2(2.0, 2.0).div(uViewport));
 
+      if (vWorld) {
+        // Where the splat most likely is at this pixel: the mean of its 3D Gaussian given the 2D
+        // offset, V Jᵀ Σ2d⁻¹ u. For a flat splat that is exactly the point on its plane.
+        const det = max(float(1e-6), cov2d00.mul(cov2d11).sub(cov2d01.mul(cov2d01)));
+        const ax = cov2d11.mul(pxOffset.x).sub(cov2d01.mul(pxOffset.y)).div(det);
+        const ay = cov2d00.mul(pxOffset.y).sub(cov2d01.mul(pxOffset.x)).div(det);
+        const back = vec3(j00.mul(ax), j11.mul(ay), j02.mul(ax).add(j12.mul(ay)));
+        const dView = vec3(
+          dot(vec3(v00, v01, v02), back),
+          dot(vec3(v01, v11, v12), back),
+          dot(vec3(v02, v12, v22), back)
+        );
+        vWorld.assign(aCenter.add(row0.mul(dView.x)).add(row1.mul(dView.y)).add(row2.mul(dView.z)));
+      }
       vQuad.assign(q.mul(sigmaMult));
       vColorOpacity.assign(vec4(aColorOpacity.xyz, clamp(opacity, 0.0, 1.0)));
 
@@ -332,7 +367,10 @@ export class WebGPUSplatMesh {
       return select(culled, vec4(0.0, 0.0, 2.0, 1.0), outPos);
     })();
 
-    material.colorNode = vColorOpacity.xyz;
+    material.colorNode =
+      shading && vWorld
+        ? Fn(() => shading.shade(vWorld, vColorOpacity.xyz))()
+        : vColorOpacity.xyz;
 
     material.opacityNode = Fn(() => {
       const r2 = dot(vQuad, vQuad);

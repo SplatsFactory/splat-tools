@@ -48,7 +48,7 @@ export function uploadStorageBuffer(
   return buffer;
 }
 
-function getOrCreateStorageInstancedGpuBuffer(
+export function getOrCreateStorageInstancedGpuBuffer(
   renderer: WebGPURenderer,
   attr: StorageInstancedBufferAttribute
 ): GPUBuffer {
