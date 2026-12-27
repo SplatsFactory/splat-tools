@@ -1,0 +1,25 @@
+# Addresses of pages (src/addresses.ts) get the site. Anything else that isn't a file is a 404.
+/merge / 200
+/sky / 200
+/collision / 200
+/water / 200
+/cloth / 200
+/squish / 200
+/camera / 200
+/inspect / 200
+/physics / 200
+/colliders / 200
+/flight / 200
+/play / 200
+/merge/* / 200
+/sky/* / 200
+/collision/* / 200
+/water/* / 200
+/cloth/* / 200
+/squish/* / 200
+/camera/* / 200
+/inspect/* / 200
+/physics/* / 200
+/colliders/* / 200
+/flight/* / 200
+/play/* / 200

@@ -14,7 +14,7 @@ Canonical repo rules for every interactive harness working in `splat-tools` (`to
 
 ## Safari replay
 
-After building, serve apps/hub/dist with its _headers and SPA fallback (e.g. Wrangler dev).
+After building, serve apps/hub/dist with its _headers and _redirects (e.g. Wrangler dev).
 Run `python3 scripts/safari-play.py http://127.0.0.1:8787` or substitute the deployed origin.
 The isolated Safari tab opens every page except Merge with the Atelier Room, adds a box and a
 camera path, checks that both are still there on the last page, saves them without downloading,
@@ -22,3 +22,9 @@ and squishes the bear and the SR-22, with no console errors.
 Use `--cloth-only` after the origin to isolate startup/CSP failures. Safari must already
 permit remote automation; the script does not change settings. If it says that a
 page draws nothing, wake the Mac's display (`caffeinate -u -t 120`): Safari draws no frames while it sleeps.
+
+## Broken scripts
+
+After changing how pages load, `_headers`, `_redirects`, `wrangler.jsonc` or `apps/hub/src/again.ts`, run
+`node scripts/broken-script.mjs http://127.0.0.1:8787` against the built site in Wrangler dev. It needs Playwright, like
+`scripts/perf-baseline.mjs`.

@@ -77,9 +77,11 @@ splat-tools/
         ├── index.html
         ├── vite.config.ts        # One chunk per page
         └── src/
-            ├── main.ts           # Addresses, the open splat, page loading
+            ├── main.ts           # The open splat, page loading
+            ├── addresses.ts      # Names of the pages, old ones too
             ├── splatMenu.ts      # Lazy: open, examples, straighten; hub commands
             ├── saveMenu.ts       # Lazy: what can be saved, and the files
+            ├── again.ts          # One more try when a script doesn't load
             ├── recorder.ts       # Lazy: films the page's canvas
             └── style.css         # Design tokens, bar and home page only
 ```
@@ -256,9 +258,13 @@ Using the same zero-maintenance static-assets model already proven in `splat-fli
 - **Worker / Project name:** `splat-tools`
 - **Custom Domain:** `tools.monroes.space` (Cloudflare DNS CNAME/Worker route)
 - **Assets directory:** `./apps/hub/dist`
-- **SPA fallback:** `not_found_handling: "single-page-application"` so links to a page serve `index.html` cleanly with HTTP 200.
+- **No Worker runs.** Static files are free without a limit. Requests that run a Worker share 100,000 a day, and past that they answer 429.
+- **Addresses:** `apps/hub/public/_redirects` gives every page name, old ones too, the site with HTTP 200. A test compares it with `apps/hub/src/addresses.ts`. Any other address without a file is a 404 (`not_found_handling: "404-page"`). Its `404.html` is a copy of `index.html`, so a wrong link still opens the home page.
+- **Missing scripts:** right after a deploy, a new `index.html` can ask for a script that a location doesn't have yet. That is a 404, which a browser checks again before each use. So a site that didn't start does on the next visit.
+- **One more try:** when a script of a page, a menu or the recorder doesn't load, the hub repairs the browser's copies past the cache and tries again (`apps/hub/src/again.ts`).
 - **Caching:**
-  - `/assets/*` (content-hashed Vite chunks): `Cache-Control: public, max-age=31536000, immutable`
+  - Files in `/assets/` (content-hashed Vite chunks): `Cache-Control: public, max-age=31536000, immutable`. The build adds a rule for each file to `_headers` (`apps/hub/vite.config.ts`), because a rule for `/assets/*` would also cover a 404. Cloudflare takes 100 rules. Files past that are checked on every visit.
+  - Don't use `stale-while-revalidate` for scripts. Chrome never asks again for a script that was a 404, and Safari waits for the check (measured 2026-12-27).
   - `/index.html`: `Cache-Control: public, max-age=0, must-revalidate`
 - **Security & WASM Threading Headers (`apps/hub/public/_headers`):**
   - `Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob: https://cloudflareinsights.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'`
