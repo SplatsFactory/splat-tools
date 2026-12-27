@@ -83,7 +83,7 @@ export function pack(wet, dry) {
   const steps = [];
   for (let from = 0, to = FIRST; from < splats.length; from = to, to *= 2) {
     // A small rest is not worth a step.
-    if (splats.length - to < to / 2) to = splats.length;
+    if (splats.length - to < to / 4) to = splats.length;
     const step = splats.slice(from, to);
     const kinds = KINDS.map((kind) => step.filter((s) => s.kind === kind));
     rows = rows.concat(...kinds.map((some) => alongCurve(some, box.map((b) => b[0]), box.map((b) => b[1]))));

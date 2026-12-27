@@ -7,14 +7,16 @@
  * smoothly without user settings or flip-flopping.
  */
 
+import type { PackedSplatCap } from '../../splat/packed';
+
 export interface WaterQualityProfile {
-  /** 0 = Full (desktop default), 1 = Balanced (phone default), 2 = Medium, 3 = Low, 4 = Minimal. */
+  /** 0 = Full (desktop default), 1 = Balanced (desktop first step / phone default), 2 = Medium, 3 = Low, 4 = Minimal. */
   readonly level: number;
   /** Multiplier on SplatView's sharp pixel ratio (1.0 on level 0). */
   readonly pixelScale: number;
   /** Cap on device pixels per CSS pixel (2.0 on level 0, matching SplatView's default). */
   readonly maxPixelRatio: number;
-  /** Cap on total rendered canvas pixels (width * height). Infinity on level 0. */
+  /** Cap on total rendered canvas pixels (width * height). Infinity on levels 0 and 1. */
   readonly maxPixels: number;
   /** Render target scale for the underwater (`below`) pass. 1.0 on level 0. */
   readonly belowScale: number;
@@ -35,7 +37,7 @@ export interface WaterQualityProfile {
 export interface WaterStartupBudget {
   readonly initialLevel: number;
   /** Maximum splats to unpack from a progressive packed PLY (Infinity for full load). */
-  readonly maxPackedSplats: number;
+  readonly maxPackedSplats: PackedSplatCap;
   readonly maxLakeCells: number;
   readonly maxSpringCells: number;
   readonly causticTexels: number;
@@ -67,56 +69,57 @@ export const WATER_QUALITY_LEVELS: readonly WaterQualityProfile[] = [
     mirrorSplatShare: 1
   },
   {
+    // First step down on desktops trims sharpness only and keeps every splat; splats trim at level 2+.
     level: 1,
-    pixelScale: 0.85,
-    maxPixelRatio: 1.5,
-    maxPixels: 1_500_000,
-    belowScale: 0.75,
-    mirrorScale: 0.4,
+    pixelScale: 0.8,
+    maxPixelRatio: 1.6,
+    maxPixels: Infinity,
+    belowScale: 0.78,
+    mirrorScale: 0.42,
     mirrorEvery: 1,
-    causticEvery: 1,
-    maxRadiusPx: 300,
-    splatShare: 0.65,
-    mirrorSplatShare: 0.7
+    causticEvery: 2,
+    maxRadiusPx: 340,
+    splatShare: 1,
+    mirrorSplatShare: 0.85
   },
   {
     level: 2,
-    pixelScale: 0.7,
-    maxPixelRatio: 1.25,
-    maxPixels: 950_000,
-    belowScale: 0.6,
-    mirrorScale: 0.33,
+    pixelScale: 0.68,
+    maxPixelRatio: 1.36,
+    maxPixels: 2_200_000,
+    belowScale: 0.62,
+    mirrorScale: 0.34,
     mirrorEvery: 2,
     causticEvery: 2,
-    maxRadiusPx: 220,
-    splatShare: 0.4,
-    mirrorSplatShare: 0.5
+    maxRadiusPx: 260,
+    splatShare: 0.7,
+    mirrorSplatShare: 0.65
   },
   {
     level: 3,
-    pixelScale: 0.58,
-    maxPixelRatio: 1,
-    maxPixels: 600_000,
+    pixelScale: 0.56,
+    maxPixelRatio: 1.12,
+    maxPixels: 1_200_000,
     belowScale: 0.5,
     mirrorScale: 0.25,
     mirrorEvery: 2,
     causticEvery: 2,
-    maxRadiusPx: 160,
-    splatShare: 0.25,
-    mirrorSplatShare: 0.35
+    maxRadiusPx: 190,
+    splatShare: 0.45,
+    mirrorSplatShare: 0.45
   },
   {
     level: 4,
     pixelScale: 0.46,
-    maxPixelRatio: 0.85,
-    maxPixels: 380_000,
+    maxPixelRatio: 0.9,
+    maxPixels: 650_000,
     belowScale: 0.4,
     mirrorScale: 0.2,
     mirrorEvery: 3,
     causticEvery: 3,
-    maxRadiusPx: 120,
-    splatShare: 0.16,
-    mirrorSplatShare: 0.25
+    maxRadiusPx: 130,
+    splatShare: 0.28,
+    mirrorSplatShare: 0.3
   }
 ];
 
@@ -153,7 +156,7 @@ export function selectWaterBudget(hints: DeviceHints = {}): WaterStartupBudget {
   if (isFallbackAdapter || tinyMemory || tinyGpu) {
     return {
       initialLevel: 2,
-      maxPackedSplats: 230_000,
+      maxPackedSplats: { share: 0.35, min: 230_000, max: 450_000 },
       maxLakeCells: 224,
       maxSpringCells: 160,
       causticTexels: 256,
@@ -163,7 +166,7 @@ export function selectWaterBudget(hints: DeviceHints = {}): WaterStartupBudget {
   if (isMobile || lowMemory) {
     return {
       initialLevel: 1,
-      maxPackedSplats: 410_000,
+      maxPackedSplats: { share: 0.62, min: 450_000, max: 900_000 },
       maxLakeCells: 288,
       maxSpringCells: 208,
       causticTexels: 384,
@@ -238,32 +241,40 @@ export interface GovernorOptions {
   readonly minDownFrames?: number;
   /** Continuous fast duration required before stepping back up (ms). Default 8000 ms. */
   readonly upHoldMs?: number;
+  /** Maximum backoff hold duration before retrying a level that bounced rapidly (ms). Default 300000 ms (5 min). */
+  readonly maxUpHoldMs?: number;
+  /** Backoff multiplier applied when a level steps back down right after stepping up. Default 4. */
+  readonly backoffFactor?: number;
+  /** Stable duration at a level after stepping up before its backoff clears (ms). Default 30000 ms. */
+  readonly stableMs?: number;
   /** Cooldown after a level change or scene load before sampling again (ms). Default 2000 ms. */
   readonly cooldownMs?: number;
   /** Frame gaps longer than this (tab switch, dialog) are ignored (ms). Default 250 ms. */
   readonly maxSampleMs?: number;
-  /** Number of step-downs from a level before latching that level out permanently. Default 2. */
-  readonly maxBouncesPerLevel?: number;
 }
 
 /**
  * Monitors frame intervals and steps water quality down when a device is slow or thermally
- * throttled, with wide hysteresis and per-level bounce latching so quality never oscillates.
+ * throttled, with wide hysteresis and exponential backoff on rapid bounces so transient busy
+ * moments always recover without causing boundary devices to oscillate.
  */
 export class WaterQualityGovernor {
   private level: number;
-  private minLevel: number;
+  private readonly minLevel: number;
   private readonly maxLevel = WATER_QUALITY_LEVELS.length - 1;
   private readonly slowMs: number;
   private readonly fastMs: number;
   private readonly downWindowMs: number;
   private readonly minDownFrames: number;
   private readonly upHoldMs: number;
+  private readonly maxUpHoldMs: number;
+  private readonly backoffFactor: number;
+  private readonly stableMs: number;
   private readonly cooldownMs: number;
   private readonly maxSampleMs: number;
-  private readonly maxBouncesPerLevel: number;
 
-  private readonly downCounts = new Map<number, number>();
+  private readonly rapidBounces = new Map<number, number>();
+  private readonly enteredByStepUpAt = new Map<number, number>();
   private samples: { at: number; ms: number }[] = [];
   private windowStartMs: number | null = null;
   private cooldownUntilMs = 0;
@@ -278,9 +289,11 @@ export class WaterQualityGovernor {
     this.downWindowMs = options.downWindowMs ?? 2000;
     this.minDownFrames = options.minDownFrames ?? 24;
     this.upHoldMs = options.upHoldMs ?? 8000;
+    this.maxUpHoldMs = options.maxUpHoldMs ?? 300_000;
+    this.backoffFactor = options.backoffFactor ?? 4;
+    this.stableMs = options.stableMs ?? 30_000;
     this.cooldownMs = options.cooldownMs ?? 2000;
     this.maxSampleMs = options.maxSampleMs ?? 250;
-    this.maxBouncesPerLevel = options.maxBouncesPerLevel ?? 2;
   }
 
   get currentLevel(): number {
@@ -293,6 +306,12 @@ export class WaterQualityGovernor {
 
   get profile(): WaterQualityProfile {
     return WATER_QUALITY_LEVELS[this.level];
+  }
+
+  /** Hold duration required before stepping back up into `targetLevel`. */
+  recoveryHoldMs(targetLevel: number): number {
+    const bounces = this.rapidBounces.get(targetLevel) ?? 0;
+    return Math.min(this.maxUpHoldMs, this.upHoldMs * this.backoffFactor ** bounces);
   }
 
   /** Pauses adaptation during initial load, scene swap, or after a level change. */
@@ -311,6 +330,12 @@ export class WaterQualityGovernor {
     if (!Number.isFinite(frameMs) || frameMs <= 0 || frameMs > this.maxSampleMs) return null;
     if (nowMs < this.cooldownUntilMs) return null;
 
+    const enteredAt = this.enteredByStepUpAt.get(this.level);
+    if (enteredAt !== undefined && nowMs - enteredAt >= this.stableMs) {
+      this.enteredByStepUpAt.delete(this.level);
+      this.rapidBounces.delete(this.level);
+    }
+
     if (this.windowStartMs === null) this.windowStartMs = nowMs;
     this.samples.push({ at: nowMs, ms: frameMs });
     // Keep a true time-based sliding window over the last `downWindowMs` so fresh throttling or
@@ -326,21 +351,25 @@ export class WaterQualityGovernor {
     // Step down promptly when frames stay slower than target.
     if (avg > this.slowMs && this.level < this.maxLevel) {
       const prev = this.level;
-      const bounces = (this.downCounts.get(prev) ?? 0) + 1;
-      this.downCounts.set(prev, bounces);
-      if (bounces >= this.maxBouncesPerLevel) {
-        this.minLevel = Math.max(this.minLevel, prev + 1);
+      const steppedUpAt = this.enteredByStepUpAt.get(prev);
+      if (steppedUpAt !== undefined && nowMs - steppedUpAt < this.stableMs) {
+        this.rapidBounces.set(prev, (this.rapidBounces.get(prev) ?? 0) + 1);
+      } else {
+        this.rapidBounces.delete(prev);
       }
+      this.enteredByStepUpAt.delete(prev);
       this.level = prev + 1;
       this.warmup(nowMs, this.cooldownMs);
       return this.profile;
     }
 
-    // Step back up only after sustained headroom below `fastMs`, and never into a latched level.
+    // Step back up after sustained headroom below `fastMs` (with backoff after rapid bounces).
     if (avg < this.fastMs && this.level > this.minLevel) {
       if (this.fastSinceMs === null) this.fastSinceMs = nowMs;
-      if (nowMs - this.fastSinceMs >= this.upHoldMs) {
-        this.level--;
+      const target = this.level - 1;
+      if (nowMs - this.fastSinceMs >= this.recoveryHoldMs(target)) {
+        this.level = target;
+        this.enteredByStepUpAt.set(target, nowMs);
         this.warmup(nowMs, this.cooldownMs * 1.5);
         return this.profile;
       }

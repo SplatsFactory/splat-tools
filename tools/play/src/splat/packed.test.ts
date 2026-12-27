@@ -111,6 +111,14 @@ describe('a packed splat', () => {
     expect(prefix.scene.count).toBe(splat.scene.count);
   });
 
+  it('supports share-based caps relative to the file total', () => {
+    const splat = new PackedSplat('Test', 'wet', { share: 0.6, min: 10_000, max: 40_000 });
+    splat.read(packed);
+    expect(splat.whole).toBe(true);
+    expect(splat.scene.count).toBeGreaterThan(20_000);
+    expect(splat.scene.count).toBeLessThan(40_000);
+  });
+
   it('says so when it is another file', () => {
     expect(() => read('wet', rows(200, 4))).toThrow('Not a packed splat');
   });

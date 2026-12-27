@@ -1,5 +1,5 @@
 import { parseDotSplat } from './loaders';
-import { PackedSplat, type Version } from './packed';
+import { isCapped, PackedSplat, type PackedSplatCap, type Version } from './packed';
 import { generateAtelierSplatStage } from './proceduralStage';
 import { DEFAULT_ATELIER_LAYOUT, type GaussianSplatScene } from './types';
 
@@ -94,20 +94,27 @@ interface Loading {
 }
 const packed = new Map<string, Loading>();
 
+const capKey = (cap: PackedSplatCap): string =>
+  typeof cap === 'number'
+    ? Number.isFinite(cap)
+      ? String(Math.max(1, Math.floor(cap)))
+      : 'all'
+    : `${cap.share}:${cap.min}:${cap.max}`;
+
 /** A packed splat, read once. Until all of it is there `onPart` gets what there is, the most visible splats first. */
 export function getPackedSplat(
   url: string,
   name: string,
   version: Version,
   onPart?: OnPart,
-  maxSplats = Infinity
+  maxSplats: PackedSplatCap = Infinity
 ): Promise<GaussianSplatScene> {
-  const cap = Number.isFinite(maxSplats) ? Math.max(1, Math.floor(maxSplats)) : Infinity;
-  const key = cap < Infinity ? `${version} ${cap} ${url}` : `${version} ${url}`;
+  const capped = isCapped(maxSplats);
+  const key = capped ? `${version} ${capKey(maxSplats)} ${url}` : `${version} ${url}`;
   let splat = packed.get(key);
   if (!splat) {
     splat = { part: null, watch: new Set(), whole: Promise.resolve(null!) };
-    const work = cap < Infinity ? unpackPrefix(url, name, version, cap, splat) : unpack(url, name, version, splat);
+    const work = capped ? unpackPrefix(url, name, version, maxSplats, splat) : unpack(url, name, version, splat);
     splat.whole = work.catch((error) => {
       packed.delete(key);
       console.error(error);
@@ -127,7 +134,7 @@ async function unpackPrefix(
   url: string,
   name: string,
   version: Version,
-  maxSplats: number,
+  maxSplats: PackedSplatCap,
   to: Loading
 ): Promise<GaussianSplatScene> {
   const controller = new AbortController();

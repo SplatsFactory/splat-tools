@@ -1,6 +1,7 @@
 import type { OpenSplat } from '@splat-tools/ui';
 import { getDemoFile, getPackedSplat } from '../../splat/demoScenes';
 import { DAM, SPRING, loadFlat } from '../../splat/openSplat';
+import type { PackedSplatCap } from '../../splat/packed';
 import type { GaussianSplatScene } from '../../splat/types';
 import { DAM_CREST, DAM_LAKE, DAM_METERS_PER_UNIT } from './damScene';
 import type { LakeShape } from './shoreBed';
@@ -59,7 +60,7 @@ const DAYLIGHT: Triple = [0.6, 0.76, 0.98];
 export async function exampleWater(
   splat: OpenSplat,
   onPart?: (setup: WaterSetup) => void,
-  maxSplats = Infinity
+  maxSplats: PackedSplatCap = Infinity
 ): Promise<WaterSetup | null> {
   const { id, name } = splat;
   if (id === 'atelier') {

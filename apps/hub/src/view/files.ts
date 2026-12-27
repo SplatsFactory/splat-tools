@@ -17,43 +17,72 @@ async function get(path: string): Promise<Response> {
   return answer;
 }
 
-/** Reads a file, and tells `onShare` how much of it is there, from 0 to 1. */
-async function read(path: string, onShare: (share: number) => void): Promise<Uint8Array<ArrayBuffer>> {
-  const answer = await get(path);
+/** Streams a file. When it is a capped packed splat, stops downloading as soon as the requested steps arrive. */
+async function loadScene(
+  path: string,
+  name: string,
+  onShare: (share: number) => void
+): Promise<ReturnType<typeof parseSplatFile>> {
+  const { maxPackedSplats } = selectWaterBudget(readDeviceHints());
+  const controller = new AbortController();
+  const answer = await fetch(ASSETS + path, { credentials: 'omit', signal: controller.signal }).catch(() => null);
+  if (!answer?.ok || !answer.body) throw new Error(MISSING);
   const size = Number(answer.headers.get('content-length')) || 0;
-  const parts: Uint8Array<ArrayBuffer>[] = [];
+  const reader = answer.body.getReader();
+  let room = new Uint8Array(size > 0 && size <= 1 << 24 ? size : 1 << 18);
   let length = 0;
-  for (const reader = answer.body!.getReader(); ; ) {
+  let packed: PackedSplat | null = null;
+  let checked = false;
+  for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    parts.push(value);
-    length += value.length;
-    onShare(size ? Math.min(1, length / size) : 0);
+    const limit = packed?.neededBytes ?? null;
+    const take = limit !== null ? Math.min(value.length, Math.max(0, limit - length)) : value.length;
+    if (take > 0) {
+      if (length + take > room.length) {
+        const target =
+          limit !== null ? Math.min(limit, Math.max(room.length * 2, length + take)) : Math.max(room.length * 2, length + take);
+        const more = new Uint8Array(target);
+        more.set(room.subarray(0, length));
+        room = more;
+      }
+      room.set(take === value.length ? value : value.subarray(0, take), length);
+      length += take;
+    }
+    const bytes = room.subarray(0, length);
+    if (!checked && length >= 128) {
+      checked = true;
+      if (isPacked(bytes)) packed = new PackedSplat(name, 'dry', maxPackedSplats);
+    }
+    if (packed) {
+      packed.read(bytes);
+      const total = packed.neededBytes ?? size;
+      onShare(total ? Math.min(1, length / total) : 0);
+      if (packed.whole) {
+        controller.abort();
+        void reader.cancel().catch(() => {});
+        return packed.scene;
+      }
+    } else {
+      onShare(size ? Math.min(1, length / size) : 0);
+    }
   }
-  const all = new Uint8Array(length);
-  let at = 0;
-  for (const part of parts) {
-    all.set(part, at);
-    at += part.length;
+  const bytes = room.subarray(0, length);
+  if (!checked && isPacked(bytes)) packed = new PackedSplat(name, 'dry', maxPackedSplats);
+  if (packed) {
+    packed.read(bytes);
+    if (!packed.whole) throw new Error(MISSING);
+    return packed.scene;
   }
-  return all;
+  return parseSplatFile(bytes.slice().buffer, name);
 }
 
 /** A splat from the gallery's host with the water that goes with it, as if someone had opened both in Splat Tools. */
 export async function openFiles(files: { readonly splat: string; readonly water: string }, onShare: (share: number) => void): Promise<OpenSplat> {
-  const [bytes, saved] = await Promise.all([read(files.splat, onShare), get(files.water).then((answer) => answer.json() as Promise<unknown>)]);
+  const name = files.splat.split('/').pop()!;
+  const [scene, saved] = await Promise.all([loadScene(files.splat, name, onShare), get(files.water).then((answer) => answer.json() as Promise<unknown>)]);
   const water = validateColliderDocument(saved);
   if (!water.ok || !water.value.water?.length) throw new Error('The water file is not one that Splat Tools can read.');
-  const name = files.splat.split('/').pop()!;
-  let scene;
-  if (isPacked(bytes)) {
-    // The version with its water taken out, like the dam. A file with one version has it as both.
-    const { maxPackedSplats } = selectWaterBudget(readDeviceHints());
-    const packed = new PackedSplat(name, 'dry', maxPackedSplats);
-    packed.read(bytes);
-    if (!packed.whole) throw new Error(MISSING);
-    scene = packed.scene;
-  } else scene = parseSplatFile(bytes.buffer, name);
   const splat: OpenSplat = {
     id: 'file',
     name: 'Splat',

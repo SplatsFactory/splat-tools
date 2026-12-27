@@ -45,6 +45,7 @@ import { fileWaterSetup, waterScale } from '../../play/src/modes/water/fileWater
 import { readDeviceHints, selectWaterBudget, type WaterStartupBudget } from '../../play/src/modes/water/waterQuality';
 import { customWaterSetup, exampleWater, type WaterSetup } from '../../play/src/modes/water/waterScenes';
 import { isTurned, loadFlat } from '../../play/src/splat/openSplat';
+import type { PackedSplatCap } from '../../play/src/splat/packed';
 import { SplatView } from '../../play/src/splat/SplatView';
 import { commit, documentOf, showOpen, skyColor, type Shown } from '../../play/src/splat/work';
 import { Marks, MARKS, marksOf, type Mark } from './marks';
@@ -323,13 +324,13 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
    * What runs: the water that was marked, else the water the example is known for, else a flood over the floor.
    * `onPart` gets it early, with what there is of a splat that is still loading.
    */
-  async function choose(onPart: (part: Chosen) => void, maxSplats: number): Promise<Chosen> {
+  async function choose(onPart: (part: Chosen) => void, maxSplats: PackedSplatCap): Promise<Chosen> {
     const chosen = await chooseWater(onPart, maxSplats);
     const sky = splat.file && skyColor(await loadFlat(splat));
     return sky ? { ...chosen, setup: { ...chosen.setup, sky, outdoors: true } } : chosen;
   }
 
-  async function chooseWater(onPart: (part: Chosen) => void, maxSplats: number): Promise<Chosen> {
+  async function chooseWater(onPart: (part: Chosen) => void, maxSplats: PackedSplatCap): Promise<Chosen> {
     const it = body();
     if (!it) {
       // An example is no longer itself once another splat was merged into it. A new sky does no harm.

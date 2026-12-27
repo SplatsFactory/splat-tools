@@ -4,6 +4,30 @@ import type { GaussianSplatScene } from './types';
 /** Two versions of one place share a file: as it was scanned, and with its water taken out. */
 export type Version = 'wet' | 'dry';
 
+/**
+ * Limit on how many splats `PackedSplat` unpacks from a progressive file.
+ * - A finite number caps splats directly (always snapping to complete step boundaries).
+ * - `{ share, min, max }` computes `clamp(round(total * share), min, max)` from the file's
+ *   total splats for this version, so large scenes keep a usable share while staying bounded.
+ */
+export type PackedSplatCap =
+  | number
+  | {
+      readonly share: number;
+      readonly min: number;
+      readonly max: number;
+    };
+
+/** Resolves a numeric or share-based cap against a file's total splats for the chosen version. */
+export function resolvePackedCap(cap: PackedSplatCap, totalSplats: number): number {
+  if (typeof cap === 'number') return Number.isFinite(cap) ? Math.max(1, Math.floor(cap)) : Infinity;
+  const scaled = Math.round(totalSplats * cap.share);
+  return Math.max(1, Math.min(cap.max, Math.max(cap.min, scaled)));
+}
+
+/** Whether a cap stops before the end of a large progressive file. */
+export const isCapped = (cap: PackedSplatCap): boolean => typeof cap !== 'number' || Number.isFinite(cap);
+
 /** Bytes of the box that 256 splats share, and bytes of a splat. */
 const BOX = 48;
 const ROW = 16;
@@ -56,7 +80,7 @@ export class PackedSplat {
   constructor(
     private readonly name: string,
     private readonly version: Version,
-    private readonly maxSplats = Infinity
+    private readonly maxSplats: PackedSplatCap = Infinity
   ) {}
 
   /** Takes in the steps that are complete by now. `bytes` is the file from its start. Returns how many splats there are. */
@@ -64,12 +88,14 @@ export class PackedSplat {
     if (!this.header) {
       this.header = readHeader(bytes);
       if (!this.header) return 0;
+      const total = this.header.steps.reduce((sum, [both, wet, dry]) => sum + both + (this.version === 'wet' ? wet : dry), 0);
+      const limit = resolvePackedCap(this.maxSplats, total);
       let keepSteps = 0;
       let all = 0;
       let totalRows = 0;
       for (const [both, wet, dry] of this.header.steps) {
         const next = all + both + (this.version === 'wet' ? wet : dry);
-        if (keepSteps > 0 && next > this.maxSplats) break;
+        if (keepSteps > 0 && next > limit) break;
         keepSteps++;
         all = next;
         totalRows += both + wet + dry;
