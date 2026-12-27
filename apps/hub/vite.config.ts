@@ -1,4 +1,4 @@
-import { appendFile, copyFile } from 'node:fs/promises';
+import { appendFile, copyFile, readFile, writeFile } from 'node:fs/promises';
 import { defineConfig, type Plugin } from 'vite';
 import { resolve } from 'node:path';
 
@@ -18,9 +18,25 @@ const missingFiles: Plugin = {
   }
 };
 
+/** `VIEW_IN=http://127.0.0.1:4173 npm run build` lets a local gallery show /view as well. The site itself never does. */
+const viewLocally: Plugin = {
+  name: 'view-locally',
+  apply: 'build',
+  writeBundle: {
+    // After `missingFiles`, which adds to the same file.
+    sequential: true,
+    async handler({ dir }) {
+      const { VIEW_IN } = process.env;
+      if (!VIEW_IN) return;
+      const headers = await readFile(`${dir}/_headers`, 'utf8');
+      await writeFile(`${dir}/_headers`, headers.replace('frame-ancestors https://monroes.space', `$& ${new URL(VIEW_IN).origin}`));
+    }
+  }
+};
+
 export default defineConfig({
   root: __dirname,
-  plugins: [missingFiles],
+  plugins: [missingFiles, viewLocally],
   resolve: {
     alias: {
       '@splat-tools/contracts': resolve(root, 'packages/contracts/src/index.ts'),
@@ -36,9 +52,11 @@ export default defineConfig({
     emptyOutDir: true,
     target: 'es2022',
     rollupOptions: {
+      input: { index: resolve(__dirname, 'index.html'), view: resolve(__dirname, 'view.html') },
       output: {
         manualChunks(id) {
-          if (id.includes('vite/preload-helper')) return 'preload';
+          // Part of the hub shell, and of the view for the gallery.
+          if (id.includes('vite/preload-helper') || id.includes('/apps/hub/src/again')) return 'preload';
           // Reading a splat takes no 3D engine, so Save and the splat menu load without one.
           if (/\/tools\/play\/src\/splat\/(loaders|packed|demoScenes|proceduralStage|types|openSplat|work|thin)\./.test(id)) return 'splat-data';
           // Drawing one takes no physics, which is 4 MB. What both use goes with the drawing.

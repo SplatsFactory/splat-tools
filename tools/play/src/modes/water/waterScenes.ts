@@ -92,7 +92,7 @@ export async function exampleWater(splat: OpenSplat, onPart?: (setup: WaterSetup
   }
   if (id === 'spring') {
     const [scene, heights] = await Promise.all([loadFlat(splat), getDemoFile('cedar-spring.beds')]);
-    if (!heights) throw new Error(`${name} is not on this computer.`);
+    if (!heights) throw new Error(`${name} could not be loaded. Check the connection.`);
     return {
       name,
       scene,

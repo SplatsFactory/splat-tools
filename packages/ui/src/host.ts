@@ -58,6 +58,8 @@ export interface ToolHost {
   /** Two pages in one click: goes to another page with the splat that is open. */
   go(page: string): void;
   registerToolCommands(toolId: string, registry: ToolCommandRegistry): () => void;
+  /** Water calls this once its water runs, or with what keeps it from running. */
+  onStart?(problem?: unknown): void;
 }
 
 export interface SaveItem {
