@@ -25,8 +25,9 @@ import {
   type Page,
   type ToolHost
 } from '@splat-tools/ui';
+import type { SplatWater } from '../../play/src/modes/water/openWater';
 import { SplatView } from '../../play/src/splat/SplatView';
-import { documentOf, homeLook, showOpen, type Shown } from '../../play/src/splat/work';
+import { documentOf, hasWater, homeLook, showOpen, type Shown } from '../../play/src/splat/work';
 import {
   buildFlightDocumentFromDraft,
   buildPresetPoints,
@@ -158,6 +159,9 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
   let glide: Flying | null = null;
   let clearance: FlightClearanceReport | null = null;
   let checking = 0;
+  let water: SplatWater | null = null;
+  /** Set until the water runs. The camera waits at the start of its path, so nobody sees it stop while the water is made. */
+  let filling: Promise<void> | null = null;
 
   const line = new T.Line(new T.BufferGeometry(), new T.LineBasicMaterial({ color: 0x38bdf8 }));
   const plane = new T.Mesh(new T.ConeGeometry(0.033, 0.08, 8).rotateX(Math.PI / 2), new T.MeshBasicMaterial({ color: 0x4ade80 }));
@@ -167,9 +171,10 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
   const spotLook = [new T.SphereGeometry(0.018, 14, 12), new T.MeshBasicMaterial({ color: 0xe0f2fe })] as const;
   const marks = new T.Group().add(line, plane, target, spots);
   line.frustumCulled = false;
-  for (const m of [line, plane, target]) m.renderOrder = OVER;
+  line.renderOrder = OVER;
+  for (const m of [plane, target]) m.renderOrder = OVER + 1;
   marks.visible = false;
-  view.scene.add(marks);
+  view.over.add(marks);
 
   const map = new FlightMapCanvas(frame.get<HTMLCanvasElement>('.cam-map'), {
     onPointsChange: (points) => run('setPoints', { points }),
@@ -297,6 +302,7 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
 
   function status(views: number): string {
     if (flight) return FLY_KEYS;
+    if (filling) return 'Filling…';
     if (way !== 'place' || stand !== 'free') return '';
     if (!views) return 'Move to a view you like, then press Add View';
     if (selected !== null) return `View ${selected + 1} of ${views}`;
@@ -342,7 +348,7 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
       const spot = new T.Mesh(...spotLook);
       spot.position.fromArray(eye);
       spot.scale.setScalar(room.radius);
-      spot.renderOrder = OVER;
+      spot.renderOrder = OVER + 1;
       spots.add(spot);
     }
     marks.visible = stand === 'overview';
@@ -356,18 +362,19 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
       const { path, room, shown } = need();
       const minClearance = room.radius * 0.06;
       const solid = documentOf(shown);
+      const waterAt = water?.levelAt;
       const done = (report: FlightClearanceReport) => {
         clearance = report;
         showPath();
         follow();
       };
-      if (!hasViews(path)) return done(evaluateFlightClearance(path, solid, { minClearance, samples: stepsOf(path) }));
+      if (!hasViews(path)) return done(evaluateFlightClearance(path, solid, { minClearance, samples: stepsOf(path), waterAt }));
       // The ride has begun, so a few spots at a time.
       const slices = stepsOf(path) / SLICE;
       const reports: FlightClearanceReport[] = [];
       const next = () => {
         const k = reports.length;
-        reports.push(evaluatePathClearance((s) => alongViews(path.track, (k + s) / slices).eye, solid, { minClearance, samples: SLICE }));
+        reports.push(evaluatePathClearance((s) => alongViews(path.track, (k + s) / slices).eye, solid, { minClearance, samples: SLICE, waterAt }));
         if (k + 1 < slices) checking = window.setTimeout(next, 20);
         else
           done({
@@ -505,7 +512,7 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
 
   function advance(dt: number): void {
     if (!path) return;
-    if (playing) at += dt / path.duration;
+    if (playing && !filling) at += dt / path.duration;
     if (at >= 1 && loops(path)) at %= 1;
     else if (at >= 1 && playing) {
       at = 1;
@@ -683,7 +690,7 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
     {
       ...view.commands(),
       getState: {
-        about: 'The camera path as it would be saved, and where the camera is on it',
+        about: 'The camera path as it would be saved, where the camera is on it, and the water that runs in the splat',
         readOnly: true,
         run: () => ({
           path: need().path,
@@ -697,7 +704,8 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
           selected: selected === null ? null : selected + 1,
           flying: flight && { seconds: flight.seconds },
           clear: clearance?.ok ?? null,
-          closest: clearance?.minClearanceFound ?? null
+          closest: clearance?.minClearanceFound ?? null,
+          water: water && !filling ? { depth: water.depth, sun: water.sun } : null
         })
       },
       setWay: {
@@ -822,7 +830,7 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
         run: () => {
           const { room, shown } = need();
           const path = drawn();
-          const { safeHeight } = computeAutoLiftHeight(path, documentOf(shown), room.radius * 0.06);
+          const { safeHeight } = computeAutoLiftHeight(path, documentOf(shown), room.radius * 0.06, water?.levelAt);
           if (safeHeight) change({ height: { mode: 'aboveGround', value: safeHeight } });
         }
       },
@@ -912,6 +920,30 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
   const aroundRoom = ({ middle, radius }: Room, id: FlightPresetId) => buildPresetPoints(id, radius, [middle[0], middle[2]]);
   const low = ({ heights: [lowest, usual] }: Room) => ({ mode: 'aboveGround' as const, value: lowest + (usual - lowest) * 0.45 });
 
+  /** Until what is in the view now has been on screen. */
+  const seen = async (device: GPUDevice) => {
+    const frame = () => new Promise(requestAnimationFrame);
+    for (let k = 0; k < 2; k++) await frame();
+    await device.queue.onSubmittedWorkDone();
+    await frame();
+  };
+
+  /** Lets the water of the splat run in the view, once the splat itself was seen. */
+  async function fill(): Promise<void> {
+    const { device } = view;
+    if (!device) throw new Error('Running water needs WebGPU: Chrome, or Safari 26 and later.');
+    await seen(device);
+    const { openWater, SplatWater } = await import('../../play/src/modes/water/openWater');
+    const made = await openWater(splat);
+    if (gone || !made) return;
+    water = new SplatWater(view, device, made, splat.work.water);
+    if (!(await water.settle())) return;
+    // Water is solid to what is drawn after it, and the path has to show through it.
+    for (const material of [line.material, plane.material, target.material, spotLook[1]]) material.depthTest = false;
+    // The first frame with water takes longer than the others.
+    await seen(device);
+  }
+
   const ready = view.start();
   frame.say(`Loading ${splat.name}…`);
   Promise.all([showOpen(splat), ready]).then(([next]) => {
@@ -928,6 +960,14 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
     view.open(next, overview);
     for (const m of [plane, target]) m.scale.setScalar(room.radius);
     fitMap();
+    if (hasWater(splat)) {
+      filling = fill().catch(fail).then(() => {
+        filling = null;
+        if (gone) return;
+        view.wake();
+        refresh();
+      });
+    }
     go();
     refresh();
   }).catch(fail);
@@ -937,7 +977,11 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
     recording(on) {
       view.filming = on;
       // A path with two ends is filmed from its start. Overview is filmed as it is.
-      if (on && stand !== 'overview' && path && hasViews(path) && rideable()) run('reset');
+      const begin = () => {
+        if (view.filming && stand !== 'overview' && path && hasViews(path) && rideable()) run('reset');
+      };
+      // The film starts once the water stands.
+      return on && filling ? filling.then(begin) : begin();
     },
     look: () => (stand === 'ride' ? overview : view.look()),
     tryTurn(by) {
@@ -954,6 +998,7 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
       pilot.dispose();
       clearTimeout(checking);
       commands.unregister();
+      water?.stop();
       map.dispose();
       line.geometry.dispose();
       line.material.dispose();

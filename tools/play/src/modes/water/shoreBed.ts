@@ -1,4 +1,4 @@
-import { columnAt, distanceToOutline, dropHeight, edgeOf, edgeSpot, insideOutline, type EdgeSpot, type Point2, type Spill, type SpillWall } from '@splat-tools/io';
+import { columnAt, distanceToOutline, dropHeight, edgeOf, edgeSpot, insideTest, type EdgeSpot, type Point2, type Spill, type SpillWall } from '@splat-tools/io';
 import type { PoolBasin } from './Basin';
 import { PAST_EDGE, type BedMap, type WaterRegion } from './bedMap';
 
@@ -108,9 +108,10 @@ function buildPoolBed({ region, basin, floorY }: LakeShape & { readonly basin: P
   const [nx, nz] = [Math.round(width / dx), Math.round(depth / dx)];
   const [bed, under, past] = [0, 1, 2].map(() => new Float32Array(nx * nz));
   const solid = new Uint8Array(nx * nz);
+  const isInside = insideTest(outline);
   for (let c = 0; c < nx * nz; c++) {
     const [x, z] = [region.minX + ((c % nx) + 0.5) * dx, region.minZ + (Math.floor(c / nx) + 0.5) * dx];
-    const inside = insideOutline(outline, x, z);
+    const inside = isInside(x, z);
     under[c] = floor.heightAt(x, z);
     past[c] = distanceToOutline(outline, x, z) * (inside ? -1 : 1);
     solid[c] = inside ? 0 : 1;
@@ -134,6 +135,7 @@ export function buildShoreBed(shape: LakeShape, cells: number): BedMap {
   const past = spill ? new Float32Array(nx * nz) : undefined;
   const lip = dx * 2.5;
   const spot: EdgeSpot = { along: 0, away: 0 };
+  const isInside = insideTest(shore);
   for (let j = 0; j < nz; j++) {
     const z = region.minZ + (j + 0.5) * dx;
     for (let i = 0; i < nx; i++) {
@@ -157,7 +159,7 @@ export function buildShoreBed(shape: LakeShape, cells: number): BedMap {
           continue;
         }
       }
-      if (!insideOutline(shore, x, z)) continue;
+      if (!isInside(x, z)) continue;
       const top = standing?.(x, z) ?? -Infinity;
       bed[c] = Math.max(floorY, top);
       if (top > floorY) solid[c] = 1;

@@ -1,11 +1,9 @@
 import * as T from 'three';
 import type { Vec3 } from '@splat-tools/contracts';
-import type { Look } from '@splat-tools/ui';
-import { WaterRun } from '../../play/src/modes/water/WaterRun';
+import type { Look, OpenSplat } from '@splat-tools/ui';
+import { SplatWater, type OpenWater } from '../../play/src/modes/water/openWater';
 import type { BallKind } from '../../play/src/modes/water/WaterSim';
-import type { WaterSetup } from '../../play/src/modes/water/waterScenes';
 import type { SplatView } from '../../play/src/splat/SplatView';
-import type { GaussianSplatScene } from '../../play/src/splat/types';
 
 /** From under the water there is nothing to see. */
 const LOWEST_LOOK = Math.PI * 0.47;
@@ -14,49 +12,42 @@ const FOV = 45;
 /** A view narrower than this for its height shows more up and down instead of less to the sides. */
 const NARROW = 0.8;
 
-const scaled = ({ eye, target }: Look, k: number): Look => ({ eye: eye.map((v) => v * k) as Vec3, target: target.map((v) => v * k) as Vec3 });
-
 /** Water that runs in the view of the page, and the hand in it. */
-export class Running {
+export class Running extends SplatWater {
   /** Drags press the water down instead of turning the camera. */
   stirring = false;
 
-  private readonly run: WaterRun;
   private press: { readonly x: number; readonly y: number; readonly id: number } | null = null;
 
   constructor(
-    private readonly view: SplatView,
+    view: SplatView,
     device: GPUDevice,
-    readonly setup: WaterSetup,
-    /** The splat is shown this much bigger while its water runs. */
-    private readonly scale: number,
+    water: OpenWater,
+    left: OpenSplat['work']['water'],
     /** Where to look from. Without it from where the water looks good. */
-    look: Look | null,
-    onStep: () => void
+    look: Look | null
   ) {
-    view.lend();
-    this.run = new WaterRun(view.renderer, device, view.scene);
-    this.run.show(setup);
+    super(view, device, water, left);
+    const { setup, scale } = water;
+    const own = (v: readonly number[]) => v.map((n) => n / scale) as unknown as Vec3;
     const { bed, size: [w, d] } = this.run.sim;
     const span = Math.max(w, d);
     const target = setup.target ?? [bed.x0 + w / 2, bed.floorY + 0.3, bed.z0 + d / 2];
     const eye = setup.eye ?? [target[0] + span * 0.5, target[1] + span * 0.3, target[2] + span * 0.5];
-    view.aim(look ? scaled(look, scale) : { eye: [...eye], target: [...target] }, {
-      near: 0.05,
-      far: setup.far ?? 60,
-      minDistance: 0.6,
-      maxDistance: setup.maxDistance ?? 14,
+    view.aim(look ?? { eye: own(eye), target: own(target) }, {
+      near: 0.05 / scale,
+      far: (setup.far ?? 60) / scale,
+      minDistance: 0.6 / scale,
+      maxDistance: (setup.maxDistance ?? 14) / scale,
       maxPolarAngle: LOWEST_LOOK
     });
-    view.onStep = (dt, width, height) => {
+    view.onStep = (_, width, height) => {
       const { camera } = view;
       const fov = 2 * T.MathUtils.radToDeg(Math.atan(Math.tan(T.MathUtils.degToRad(FOV / 2)) * Math.max(1, (NARROW * height) / width)));
       if (Math.abs(camera.fov - fov) > 0.01) {
         camera.fov = fov;
         camera.updateProjectionMatrix();
       }
-      this.run.frame(dt, view.camera, width, height);
-      onStep();
     };
     const { canvas } = view;
     canvas.addEventListener('pointerdown', this.onDown);
@@ -65,44 +56,12 @@ export class Running {
     canvas.addEventListener('pointercancel', this.onUp);
   }
 
-  /** Runs on in more of the same splat. */
-  grow(splat: GaussianSplatScene): void {
-    this.run.draw(splat);
-  }
-
-  /** Where the camera stands, in the splat's own size. */
-  look(): Look {
-    return scaled(this.view.look(), 1 / this.scale);
-  }
-
   get paused(): boolean {
     return this.run.paused;
   }
 
   set paused(value: boolean) {
     this.run.paused = value;
-  }
-
-  get sun(): number {
-    return this.run.sunDeg;
-  }
-
-  set sun(degrees: number) {
-    this.run.setSun(degrees);
-  }
-
-  /** Water over the floor, in the splat's own size. At a spring, how far the tap is open. */
-  get depth(): number {
-    return this.setup.spring ? this.run.depth : this.run.depth / this.scale;
-  }
-
-  set depth(value: number) {
-    this.run.setDepth(this.setup.spring ? value : value * this.scale);
-  }
-
-  get depths(): readonly [number, number] {
-    const [low, high] = this.setup.depths;
-    return this.setup.spring ? [low, high] : [low / this.scale, high / this.scale];
   }
 
   get balls(): number {
@@ -144,7 +103,9 @@ export class Running {
   }
 
   private under(e: PointerEvent): T.Vector3 | null {
-    return this.run.under(this.view.ray(e));
+    const ray = this.view.ray(e);
+    ray.origin.multiplyScalar(this.scale);
+    return this.run.under(ray);
   }
 
   private readonly onDown = (e: PointerEvent) => {
@@ -178,7 +139,7 @@ export class Running {
     if (at) run.splash(at.x, at.z);
   };
 
-  stop(): void {
+  override stop(): void {
     const { view } = this;
     const { canvas } = view;
     canvas.removeEventListener('pointerdown', this.onDown);
@@ -187,7 +148,6 @@ export class Running {
     canvas.removeEventListener('pointercancel', this.onUp);
     view.orbit.enabled = true;
     view.onStep = null;
-    this.run.dispose();
-    view.takeBack();
+    super.stop();
   }
 }

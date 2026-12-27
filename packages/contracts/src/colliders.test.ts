@@ -7,6 +7,7 @@ import {
   queryPointClearance,
   validateColliderDocument,
   type ColliderDocumentV1,
+  type DrawnFlightV1,
   type FlightDocumentV1
 } from './index';
 
@@ -205,5 +206,23 @@ describe('colliders.json v1 contract', () => {
     const insideWing = queryPointClearance([2.0, 0.85, 0.15], colliders);
     expect(insideWing.inside).toBe(true);
     expect(insideWing.nearestColliderId).toBe('sr22-wings');
+  });
+
+  it('warns of a path that goes under water, or just over it, but not past its shore', () => {
+    const none: ColliderDocumentV1 = { version: 1, colliders: [] };
+    const orbit = (height: number): DrawnFlightV1 => ({ version: 1, duration: 8, track: { circle: { center: [0, 0], radius: 3 } }, height: { mode: 'aboveGround', value: height } });
+    // A lake that fills the half where x > 0.
+    const waterAt = (x: number) => (x > 0 ? 1 : null);
+    const check = (height: number) => evaluateFlightClearance(orbit(height), none, { minClearance: 0.35, samples: 40, waterAt });
+    expect(check(1.5).ok).toBe(true);
+    expect(check(1.5).minClearanceFound).toBeCloseTo(0.5, 6);
+    for (const height of [1.2, 0.4]) {
+      const { ok, violations, minClearanceFound } = check(height);
+      expect(ok).toBe(false);
+      expect(minClearanceFound).toBeCloseTo(height - 1, 6);
+      expect(violations.every((v) => v.colliderId === 'water' && v.position[0] > 0)).toBe(true);
+      expect(violations.length).toBeGreaterThan(15);
+    }
+    expect(evaluateFlightClearance(orbit(0.4), none, { samples: 40 }).ok).toBe(true);
   });
 });
