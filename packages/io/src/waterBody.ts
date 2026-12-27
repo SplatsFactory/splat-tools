@@ -1,6 +1,8 @@
 import type { Vec3, WaterBodyV1 } from '@splat-tools/contracts';
 import { clearWater, type SplatCloud } from './clearWater';
 import type { SplatCloudForCollision } from './collisionHull';
+import { commonHeights, flatPatches, STEP, type FlatPatch } from './film';
+import { isOutdoors, scanShape, type ScanShape } from './scanShell';
 import { findShore, scanExtent, type Point2, type ScanExtent, type Shore } from './shore';
 import { dropHeight, edgeOf, insideOutline, readSpillWall, type Spill } from './spillWall';
 
@@ -14,6 +16,10 @@ const POOL_POINTS = 12;
 const POOL_RADIUS = 0.06;
 /** How far a scanned surface strays from level, as a share of the scan. */
 const STRAY = 0.0085;
+/** How far over or under the water a click may land and still find it, as a share of the scan. */
+const BETWEEN_BANKS = 0.14;
+/** Fewer flat patches than this are no lake. */
+const LEAST_VOTES = 3;
 /** How far from an edge that water runs over its height is read, as a share of the scan. */
 const BY_THE_EDGE = 0.17;
 
@@ -40,22 +46,41 @@ function stillLevel({ count, positions, opacities }: SplatCloudForCollision, { o
   return votes.length < 5 ? about : middle(votes);
 }
 
+/**
+ * Height of the water in a shore that was found from some height in between its banks. Where someone
+ * clicks a lake there can be haze over it, or only the mirror image under it. But most of what lies
+ * flat between the banks is the water, so every flat patch there gets one vote.
+ */
+function commonLevel(patches: readonly FlatPatch[], { outline }: Shore, about: number, long: number): number {
+  const step = long * STEP;
+  const inside = patches.filter((p) => Math.abs(p.bin * step - about) <= long * BETWEEN_BANKS && insideOutline(outline, p.x, p.z));
+  const [best] = commonHeights(inside);
+  if (!best || best.count < LEAST_VOTES) return about;
+  // A clear pond has a flat bottom too. Stay with another surface that about as many vote for.
+  const usual = best.bin * step;
+  const here = inside.filter((p) => Math.abs(p.bin * step - about) <= step * 2).length;
+  return Math.abs(usual - about) > step * 2 && here * 2 >= best.count ? about : usual;
+}
+
 /** Starts a body of water from one point on it. Off the water that is a round pool to shape by hand. */
 export function startWater(
   cloud: SplatCloudForCollision,
   at: readonly [number, number, number],
   id: string,
   label: string,
-  extent: ScanExtent = scanExtent(cloud)
+  shape: ScanShape = scanShape(cloud)
 ): { body: WaterBodyV1; found: boolean } {
-  const { long } = extent;
-  let shore = findShore(cloud, at, extent);
+  const { long } = shape;
+  let shore = findShore(cloud, at, shape);
   let level = at[1];
-  for (let pass = 0; shore && pass < 2; pass++) {
-    // Where someone clicks should not matter: read the height off the lake, then look again.
-    level = stillLevel(cloud, shore, level, long);
-    shore = findShore(cloud, [at[0], level, at[2]], extent) ?? shore;
-  }
+  // Where someone clicks should not matter: read the height off the whole lake, then look again.
+  const look = (height: number) => {
+    if (height === level) return;
+    level = height;
+    shore = findShore(cloud, [at[0], level, at[2]], shape) ?? shore;
+  };
+  if (shore && isOutdoors(shape)) look(commonLevel(flatPatches(cloud, shape), shore, level, long));
+  for (let pass = 0; shore && pass < 2; pass++) look(stillLevel(cloud, shore, level, long));
   const pool = Array.from({ length: POOL_POINTS }, (_, k): Point2 => {
     const a = (k / POOL_POINTS) * Math.PI * 2;
     return [at[0] + Math.cos(a) * long * POOL_RADIUS, at[2] + Math.sin(a) * long * POOL_RADIUS];
@@ -71,7 +96,7 @@ export function startWater(
     flow: 0.5,
     clarity: shore ? 0.15 : 0.7
   };
-  return { body: shore?.spill ? withSpill(cloud, body, shore.spill, extent) : body, found: shore !== null };
+  return { body: shore?.spill ? withSpill(cloud, body, shore.spill, shape) : body, found: shore !== null };
 }
 
 /** Lets water run over a stretch of its outline. */
