@@ -921,25 +921,27 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
   const low = ({ heights: [lowest, usual] }: Room) => ({ mode: 'aboveGround' as const, value: lowest + (usual - lowest) * 0.45 });
 
   /** Until what is in the view now has been on screen. */
-  const seen = async () => {
-    for (let k = 0; k < 2; k++) await new Promise(requestAnimationFrame);
+  const seen = async (device: GPUDevice) => {
+    const frame = () => new Promise(requestAnimationFrame);
+    for (let k = 0; k < 2; k++) await frame();
+    await device.queue.onSubmittedWorkDone();
+    await frame();
   };
 
   /** Lets the water of the splat run in the view, once the splat itself was seen. */
   async function fill(): Promise<void> {
-    if (!view.device) throw new Error('Running water needs WebGPU: Chrome, or Safari 26 and later.');
-    await seen();
+    const { device } = view;
+    if (!device) throw new Error('Running water needs WebGPU: Chrome, or Safari 26 and later.');
+    await seen(device);
     const { openWater, SplatWater } = await import('../../play/src/modes/water/openWater');
     const made = await openWater(splat);
     if (gone || !made) return;
-    water = new SplatWater(view, view.device, made, splat.work.water);
+    water = new SplatWater(view, device, made, splat.work.water);
     if (!(await water.settle())) return;
     // Water is solid to what is drawn after it, and the path has to show through it.
     for (const material of [line.material, plane.material, target.material, spotLook[1]]) material.depthTest = false;
     // The first frame with water takes longer than the others.
-    await seen();
-    await view.device.queue.onSubmittedWorkDone();
-    await seen();
+    await seen(device);
   }
 
   const ready = view.start();
