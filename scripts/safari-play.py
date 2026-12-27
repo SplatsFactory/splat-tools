@@ -95,6 +95,11 @@ def go(page):
     drawn(page)
 
 
+def filled():
+    """Waits until the water runs."""
+    wait_for("!/Filling|Loading/.test(document.querySelector('[data-status]').textContent)")
+
+
 handle = None
 try:
     rpc('initialize', dict(protocolVersion='2025-06-18', capabilities={},
@@ -123,6 +128,15 @@ try:
         click('Beach Ball')
         click('Edit Water')
         click('Run Water')
+        filled()
+        run('water', 'setRunning', sun=35)
+        left = run('water', 'getState')
+        go('camera')
+        filled()
+        shown = run('camera', 'getState')['water']
+        if not shown or [shown[k] for k in ('depth', 'sun')] != [left[k] for k in ('depth', 'sun')]:
+            raise RuntimeError('Camera does not show the water as it was left: ' + json.dumps([left, shown]))
+        print('Camera shows water', flush=True)
         go('sky')
         go('cloth')
         splat = run('hub', 'getState')['splat']

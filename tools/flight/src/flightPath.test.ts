@@ -287,4 +287,17 @@ describe('computeAutoLiftHeight', () => {
     expect(result.lifted).toBe(false);
     expect(result.safeHeight).toBe(5.0);
   });
+
+  it('lifts a path out of the water', () => {
+    const flight: FlightDocumentV1 = {
+      version: 1,
+      duration: 10,
+      track: { points: [[0, 0], [2, 0], [2, 2], [0, 2]], closed: true },
+      height: { mode: 'aboveGround', value: 0.5 },
+      look: { mode: 'ahead' }
+    };
+    const { safeHeight, lifted, report } = computeAutoLiftHeight(flight, { version: 1, colliders: [] }, 0.35, () => 1);
+    expect([lifted, report.ok]).toEqual([true, true]);
+    expect(safeHeight).toBeGreaterThanOrEqual(1.35);
+  });
 });

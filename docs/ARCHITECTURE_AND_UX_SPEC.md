@@ -89,13 +89,13 @@ splat-tools/
 
 ### One Open Splat
 
-Someone works on one splat at a time (Monroe, 2026-12-27). The hub holds it as an `OpenSplat`: its file or example, how it is turned, and `work`: collision and water (`solids`), a camera path (`path`), an applied sky (`sky`), and the second splat with its spots (`merge`). A page reads and changes `host.splat.work`, so what is made on one page is there on the next, with nothing to save in between. Until someone opens or changes a splat, each page shows the example that suits it best. Everything lives in page memory only.
+Someone works on one splat at a time (Monroe, 2026-12-27). The hub holds it as an `OpenSplat`: its file or example, how it is turned, and `work`: collision and water (`solids`), how the water runs (`water`), a camera path (`path`), an applied sky (`sky`), and the second splat with its spots (`merge`). A page reads and changes `host.splat.work`, so what is made on one page is there on the next, with nothing to save in between. Until someone opens or changes a splat, each page shows the example that suits it best. Everything lives in page memory only.
 
 The top bar is the same everywhere:
 
 - **Splat menu** (the open splat's name): Open Splat, Examples, and This Splat with its number of splats, size, Straighten and Flip. It takes the place of the File Tray, of an Open button on every page, and of Inspect.
 - **Pages**, in the order of the work: Merge, Sky, Collision, Water, Cloth, Squish, Camera.
-- **Record** films the page's canvas to WebM.
+- **Record** films the page's canvas to WebM, once the page is ready for it (`Page.recording`).
 - **Save** offers the splat, collision, water and the camera path, plus what the page adds with `saves()`.
 
 Files dropped anywhere open the same way. A `.colliders.json`, `.water.json` or `.flight.json` goes onto the open splat.
@@ -174,6 +174,14 @@ The static pipeline also runs on the WebGL2 fallback. Its draw order follows the
 - `findShore` spreads out from one click until it meets the bank, and marks where the ground drops away as the spill edge. It cannot always tell a drop from a place where the splat ends, so every mark can be dragged, drawn over or deleted. In a landscape the level is the height that most flat spots between the banks lie at (`film.ts`), so it does not matter where on the lake someone clicks. `clearWater` takes the scanned water out when the splat is shown. The file itself is never changed.
 - Water runs the marked water if there is some (`modes/water/fileWater.ts`), one body at a time, then an example's own scene, and otherwise fills the splat from its floor.
 - Waves only stay steady while they cross less than a cell per step. `WaterSim.ts` therefore shortens time in small pools, and lets heaped water carry waves only up to `WAVE_HEAP`.
+
+**The same water on two pages.** Camera shows, flies through and films the water the way it was left on the Water page.
+
+- `openWater.ts` says what water a splat has, and `SplatWater` runs it in a page's `SplatView`. Water adds the pointer, the balls and the marks to that (`tools/water/src/running.ts`). Camera only runs it.
+- Water runs a small or very big splat at another size. The view, its camera and everything a page puts in `view.over` stay in the splat's own size: right before a frame the camera is copied into the bigger splat (`enlarge.ts`). So a path never has to know about it.
+- `hasWater` decides when Camera runs water: always for water that was marked or came with a file, for the dam and the spring, and for an example that the Water page floods once it ran there. Everything else loads no water code. A splat with no water of its own that was only flooded over its floor stays dry.
+- Level and sun are in `work.water`, and a marked body keeps its level itself. Coming back to a page, the water has settled already (`WaterRun.settle`): it runs ahead unseen, while the view still draws the splat. A path waits at its start until then, and so does a film.
+- Water counts as something in the way of a path, like the shell (`waterAt` in `collider-query.ts`). Lift Path Clear goes over it.
 
 **Timings.** These pages collect frame, CPU, sort and GPU pass times (`runtime/framePerf.ts`).
 

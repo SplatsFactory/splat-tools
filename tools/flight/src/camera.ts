@@ -690,7 +690,7 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
     {
       ...view.commands(),
       getState: {
-        about: 'The camera path as it would be saved, and where the camera is on it',
+        about: 'The camera path as it would be saved, where the camera is on it, and the water that runs in the splat',
         readOnly: true,
         run: () => ({
           path: need().path,
@@ -704,7 +704,8 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
           selected: selected === null ? null : selected + 1,
           flying: flight && { seconds: flight.seconds },
           clear: clearance?.ok ?? null,
-          closest: clearance?.minClearanceFound ?? null
+          closest: clearance?.minClearanceFound ?? null,
+          water: water && !filling ? { depth: water.depth, sun: water.sun } : null
         })
       },
       setWay: {
@@ -936,6 +937,8 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
     // Water is solid to what is drawn after it, and the path has to show through it.
     for (const material of [line.material, plane.material, target.material, spotLook[1]]) material.depthTest = false;
     // The first frame with water takes longer than the others.
+    await seen();
+    await view.device.queue.onSubmittedWorkDone();
     await seen();
   }
 
