@@ -1,4 +1,5 @@
-import { columnAt, dropHeight, edgeOf, edgeSpot, insideOutline, type EdgeSpot, type Point2, type Spill, type SpillWall } from '@splat-tools/io';
+import { columnAt, distanceToOutline, dropHeight, edgeOf, edgeSpot, insideOutline, type EdgeSpot, type Point2, type Spill, type SpillWall } from '@splat-tools/io';
+import type { PoolBasin } from './Basin';
 import { PAST_EDGE, type BedMap, type WaterRegion } from './bedMap';
 
 /** The curved top of a dam that water runs over, measured by hand. Angles are degrees from straight upstream (-z). */
@@ -27,6 +28,8 @@ export interface LakeShape {
   readonly spill?: Spill;
   /** Height of the rock or bank that stands in the water at a spot, or -Infinity on open water. */
   readonly standing?: (x: number, z: number) => number;
+  /** Set for a pool, whose floor and walls are drawn. */
+  readonly basin?: PoolBasin;
 }
 
 /** Height of the lip at an angle along the crest. */
@@ -94,8 +97,31 @@ export function crestSpill(crest: Crest, shore: LakeShape['shore']): Spill {
   return { edge, wall };
 }
 
-/** Bed for water with a known outline: a lake, whose bottom no scan can see. */
+/** Height of the walls of a pool over its edge, so that no wave gets out. */
+const WALL = 1;
+
+/** Bed for a pool: its floor, and walls all around that waves run back from. */
+function buildPoolBed({ region, basin, floorY }: LakeShape & { readonly basin: PoolBasin }, cells: number): BedMap {
+  const { floor, outline, rim, waterline } = basin;
+  const [width, depth] = [region.maxX - region.minX, region.maxZ - region.minZ];
+  const dx = Math.max(width, depth) / cells;
+  const [nx, nz] = [Math.round(width / dx), Math.round(depth / dx)];
+  const [bed, under, past] = [0, 1, 2].map(() => new Float32Array(nx * nz));
+  const solid = new Uint8Array(nx * nz);
+  for (let c = 0; c < nx * nz; c++) {
+    const [x, z] = [region.minX + ((c % nx) + 0.5) * dx, region.minZ + (Math.floor(c / nx) + 0.5) * dx];
+    const inside = insideOutline(outline, x, z);
+    under[c] = floor.heightAt(x, z);
+    past[c] = distanceToOutline(outline, x, z) * (inside ? -1 : 1);
+    solid[c] = inside ? 0 : 1;
+    bed[c] = inside ? under[c] : rim + WALL;
+  }
+  return { nx, nz, x0: region.minX, z0: region.minZ, dx, floorY, bed, solid, rim: new Float32Array(nx * nz).fill(1), past, under, coping: rim - waterline };
+}
+
+/** Bed for water with a known outline: a pool, or a lake, whose bottom no scan can see. */
 export function buildShoreBed(shape: LakeShape, cells: number): BedMap {
+  if (shape.basin) return buildPoolBed({ ...shape, basin: shape.basin }, cells);
   const { region, shore, floorY, spill, standing } = shape;
   const width = region.maxX - region.minX;
   const depth = region.maxZ - region.minZ;
@@ -162,14 +188,14 @@ function depthOfFace(wall: SpillWall, column: number, away: number): number {
  * Picks what to simulate: around the spill if there is one, with room below it, and otherwise all of
  * the water, up to `most` along a side.
  */
-export function waterRegion(shore: readonly (readonly [number, number])[], spill: Spill | null, most: number): WaterRegion {
+export function waterRegion(shore: readonly (readonly [number, number])[], spill: Spill | null, most: number, pad = most * 0.01): WaterRegion {
   const box = (points: readonly (readonly [number, number])[], pad: number): [number, number, number, number] => [
     Math.min(...points.map((p) => p[0])) - pad,
     Math.max(...points.map((p) => p[0])) + pad,
     Math.min(...points.map((p) => p[1])) - pad,
     Math.max(...points.map((p) => p[1])) + pad
   ];
-  const lake = box(shore, most * 0.01);
+  const lake = box(shore, pad);
   let [x0, x1, z0, z1] = lake;
   if (spill) {
     const height = dropHeight(spill.wall);

@@ -11,6 +11,30 @@ export interface WaterSpillV1 {
   dry?: [number, number];
 }
 
+/** Straight steps down into a pool. */
+export interface WaterStepsV1 {
+  /** Where they meet the open floor, `[x, z]` at both ends. They fill the smaller part of the pool behind this line. */
+  line: [[number, number], [number, number]];
+  count: number;
+}
+
+/**
+ * What makes a body of water a pool: clear water in a built basin. Scans only hold its mirror image,
+ * so the floor and the walls under the water are made up from this. All of them are drawn plain.
+ */
+export interface WaterPoolV1 {
+  /** Height of the edge around it. The walls reach up to it. */
+  rim: number;
+  /** Where the floor starts to slope down and where it ends, `[x, y, z]`. Without one it is level, at `floorY`. */
+  slope?: [Vec3, Vec3];
+  steps?: WaterStepsV1[];
+  /** Color of the floor and the walls, as `#rrggbb`. */
+  color?: string;
+  /** Color of the tiles along the waterline, and of the coping's face over them. */
+  tiles?: string;
+  coping?: string;
+}
+
 /** One body of water in a scan: a pond, a lake, a pool. All lengths are in the scan's own units. */
 export interface WaterBodyV1 {
   id: string;
@@ -32,10 +56,35 @@ export interface WaterBodyV1 {
   flow: number;
   /** How far into it one can see, from 0 (murky) to 1 (clear). */
   clarity: number;
+  /** Set for a pool. Without it the water is a pond or a lake, whose floor no one sees. */
+  pool?: WaterPoolV1;
 }
 
 const isPoint2 = (v: unknown): boolean => Array.isArray(v) && v.length === 2 && v.every(isFiniteNumber);
 const isShare = (v: unknown): v is number => isFiniteNumber(v) && v >= 0 && v <= 1;
+
+const isColor = (v: unknown): boolean => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
+
+function validatePool(raw: unknown, at: string, errors: string[]): void {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    errors.push(`${at}: expected object`);
+    return;
+  }
+  const pool = raw as Record<string, unknown>;
+  if (!isFiniteNumber(pool.rim)) errors.push(`${at}.rim: expected finite number`);
+  const { slope, steps } = pool;
+  if (slope !== undefined && !(Array.isArray(slope) && slope.length === 2 && slope.every(isVec3))) {
+    errors.push(`${at}.slope: expected 2 [x, y, z] points`);
+  }
+  const isSteps = (v: unknown): boolean => {
+    const { line, count } = (v ?? {}) as Record<string, unknown>;
+    return Array.isArray(line) && line.length === 2 && line.every(isPoint2) && Number.isInteger(count) && (count as number) >= 1 && (count as number) <= 20;
+  };
+  if (steps !== undefined && !(Array.isArray(steps) && steps.every(isSteps))) {
+    errors.push(`${at}.steps: expected a list of { line: 2 [x, z] points, count: 1 to 20 }`);
+  }
+  for (const key of ['color', 'tiles', 'coping']) if (pool[key] !== undefined && !isColor(pool[key])) errors.push(`${at}.${key}: expected #rrggbb`);
+}
 
 /** Appends what is wrong with a file's `water` list to `errors`. */
 export function validateWaterBodies(input: unknown, errors: string[]): void {
@@ -79,5 +128,6 @@ export function validateWaterBodies(input: unknown, errors: string[]): void {
     if (w.scanned !== 'keep' && w.scanned !== 'remove') errors.push(`${at}.scanned: expected "keep" or "remove"`);
     if (!isShare(w.flow)) errors.push(`${at}.flow: expected number in [0, 1]`);
     if (!isShare(w.clarity)) errors.push(`${at}.clarity: expected number in [0, 1]`);
+    if (w.pool !== undefined) validatePool(w.pool, `${at}.pool`, errors);
   });
 }

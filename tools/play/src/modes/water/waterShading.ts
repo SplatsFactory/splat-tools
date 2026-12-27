@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import type { Node, StorageTexture } from 'three/webgpu';
 import {
+  Break,
   Discard,
   Fn,
   If,
+  Loop,
   abs,
   cameraPosition,
   clamp,
@@ -13,6 +15,7 @@ import {
   fwidth,
   length,
   max,
+  min,
   mix,
   normalize,
   refract,
@@ -29,6 +32,9 @@ import type { SplatShading } from '../../splat/WebGPUSplatMesh';
 import type { BedMap } from './bedMap';
 import type { MovingWater } from './movingWater';
 import type { WaterSim } from './WaterSim';
+
+/** In the view into the water, a basin's alpha is this plus how far away it is. Anything else has at most 1. */
+export const BASIN_FROM = 2;
 
 /** Which part of the scene a render pass draws. */
 export const WATER_PASS = {
@@ -92,6 +98,10 @@ export class WaterShading {
    * ground comes through. A shallow pool needs both, or its shore is dark and follows the grid.
    */
   shallow = false;
+  /** Whether the water stands in a basin with upright walls, which a look into it can meet. */
+  walled = false;
+  /** Height of the coping around it. */
+  readonly rim = uniform(0);
   /** Colors the splats that running water added. */
   paint: MovingWater['paint'];
 
@@ -163,6 +173,37 @@ export class WaterShading {
     return color.mul(light).mul(through).add(vec3(this.tint).mul(vec3(1).sub(through)));
   }
 
+  /** Color of the floor or a wall of a pool, which faces along `n`. `level` is 1 on what lies flat. */
+  inBasin(world: Vec3Node, n: Vec3Node, color: Vec3Node, level: FloatNode): Vec3Node {
+    const uv = this.uvAt(world.xz).toVar();
+    // The surface shows what is under water, so only the view into the water draws that. Thin ground
+    // beside the pool would let it through. What stands over the water would hide some of that view.
+    const water = this.surfaceAt(clamp(uv, vec2(0.004), vec2(0.996))).x.toVar();
+    const hidden = this.pass
+      .equal(WATER_PASS.below)
+      .select(world.y.greaterThan(max(this.level, water).add(0.04)), world.y.lessThan(this.pass.equal(WATER_PASS.mirror).select(this.level, min(this.level, water).sub(0.05))));
+    If(hidden, () => {
+      Discard();
+    });
+    // Less of the sky reaches a corner, whether of a wall or of the floor.
+    const wall = exp(this.pastAt(uv).negate().max(0).mul(-7)).mul(0.3).mul(level);
+    const foot = exp(world.y.sub(this.causticAt(uv).y).max(0).mul(-7)).mul(0.3).mul(float(1).sub(level));
+    const open = float(1).sub(wall).sub(foot);
+    const dry = color.mul(open.mul(1 - SUN_SHARE).add(max(dot(n, this.sun), 0).div(this.sun.y).mul(SUN_SHARE)));
+    const under = max(float(0), this.level.sub(world.y)).toVar();
+    const above = max(float(0), world.y.sub(this.causticAt(uv).y));
+    const drift = this.beam.xz.div(this.beam.y.negate()).mul(above);
+    const lit = this.causticAt(clamp(this.uvAt(world.xz.add(drift)), vec2(0.004), vec2(0.996))).x;
+    const focus = under.div(under.add(above).add(0.02)).mul(this.caustics);
+    const direct = mix(float(1), clamp(lit, 0, 6), focus).mul(max(dot(n, this.beam.negate()), 0).div(this.beam.y.negate()));
+    const wet = color.mul(open.mul(1 - SUN_SHARE).add(direct.mul(SUN_SHARE)));
+    const slant = max(float(0.35), normalize(cameraPosition.sub(world)).y);
+    const path = under.mul(float(1).div(this.beam.y.negate()).add(float(1).div(slant)));
+    const through = exp(this.absorb.mul(path).negate());
+    const seen = wet.mul(through).add(vec3(this.tint).mul(vec3(1).sub(through)));
+    return mix(dry, seen, this.pass.equal(WATER_PASS.below).select(float(1), float(0)));
+  }
+
   /** Clips a surface to the current pass and lights whatever is left under water. */
   readonly splats: SplatShading = {
     cull: (center, reach) => {
@@ -183,6 +224,12 @@ export class WaterShading {
 
   shade(world: Vec3Node, color: Vec3Node): Vec3Node {
     const out = color.toVar();
+    if (this.walled) {
+      // Soft splats of the deck reach out over the water. This cuts them off along the coping.
+      If(world.y.lessThan(this.rim.add(0.05)).and(this.pastAt(this.uvAt(world.xz)).lessThan(-0.015)), () => {
+        Discard();
+      });
+    }
     const isBelow = this.pass.equal(WATER_PASS.below);
     If(this.pass.equal(WATER_PASS.mirror), () => {
       If(world.y.lessThan(this.level), () => {
@@ -274,12 +321,59 @@ export function createSurfaceColor(shading: WaterShading, inputs: WaterSurfaceIn
     return vec2(ndc.x.mul(0.5).add(0.5), float(0.5).sub(ndc.y.mul(0.5)));
   };
 
+  /** Bending can point off screen, where nothing was drawn. Straightens the view out near the edge. */
+  const onScreen = (from: Vec3Node, to: Vec2Node, firm: FloatNode): Vec2Node => {
+    const bent = to.toVar();
+    const inset = float(0.5).sub(max(abs(bent.x.sub(0.5)), abs(bent.y.sub(0.5))));
+    return mix(project(viewProjection, from), bent, smoothstep(0, 0.07, inset).mul(firm)).toVar();
+  };
+  const belowAt = (uv: Vec2Node): Vec4Node => belowTexture.sample(clamp(uv, vec2(0.002), vec2(0.998))).level(float(0)) as unknown as Vec4Node;
+
+  /**
+   * How far along `ray` the floor or a wall of a pool is. A step never goes past the nearest wall or
+   * the floor straight down, and halves its way back out where a stair was in the way.
+   */
+  const meetBasin = (from: Vec3Node, ray: Vec3Node, down: FloatNode): FloatNode => {
+    const flat = max(length(ray.xz), float(1e-4));
+    const t = float(0).toVar();
+    const open = float(0).toVar();
+    Loop(9, () => {
+      const at = from.add(ray.mul(t)).toVar();
+      const uv = shading.uvAt(at.xz).toVar();
+      const gap = min(shading.pastAt(uv).negate().div(flat), at.y.sub(shading.causticAt(uv).y).div(down)).toVar();
+      If(gap.lessThan(0), () => {
+        t.assign(open.add(t).mul(0.5));
+      }).Else(() => {
+        open.assign(t);
+        t.addAssign(gap);
+      });
+    });
+    return t;
+  };
+
   /**
    * What is seen looking from `from` along `ray` until it meets the bed. `firm` fades the bending
    * out where the surface folds down to dry ground and has no flat top to bend light.
    */
   const lookDown = (from: Vec3Node, ray: Vec3Node, firm: FloatNode): Vec3Node => {
     const down = max(ray.y.negate(), float(0.12));
+    if (shading.walled) {
+      const hit = from.add(ray.mul(meetBasin(from, ray, down))).toVar();
+      // Straight behind a corner of the pool, the bent view would land on the near side of that
+      // corner. It bends less there, until it finds something behind the water it looks through.
+      const own = length(from.sub(cameraPosition)).sub(0.1).add(BASIN_FROM);
+      const to = project(viewProjection, hit).toVar();
+      const bend = float(1).toVar();
+      Loop(5, () => {
+        // Looked up a little further on, so no edge of what is in front mixes into the color.
+        const near = belowAt(onScreen(from, to, firm.mul(bend.add(0.06)))).w;
+        If(near.lessThan(BASIN_FROM).or(near.greaterThan(own)), () => {
+          Break();
+        });
+        bend.subAssign(0.2);
+      });
+      return belowAt(onScreen(from, to, firm.mul(max(bend, 0)))).xyz;
+    }
     const region = shading.region;
     const reach = (t: FloatNode) => {
       const at = clamp(from.xz.add(ray.xz.mul(t)), region.xy, region.xy.add(region.zw));
@@ -289,11 +383,8 @@ export function createSurfaceColor(shading: WaterShading, inputs: WaterSurfaceIn
     const t1 = reach(t0).toVar();
     const hit = vec3(from.add(ray.mul(t1))).toVar();
     const held = clamp(hit.xz, region.xy, region.xy.add(region.zw));
-    // Bending can point off screen, where nothing was drawn. Straighten the view out near the edge.
-    const bent = project(viewProjection, vec3(held.x, hit.y, held.y)).toVar();
-    const inset = float(0.5).sub(max(abs(bent.x.sub(0.5)), abs(bent.y.sub(0.5))));
-    const uv = mix(project(viewProjection, from), bent, smoothstep(0, 0.07, inset).mul(firm)).toVar();
-    const seen = belowTexture.sample(clamp(uv, vec2(0.002), vec2(0.998))).level(float(0)) as unknown as Vec4Node;
+    const uv = onScreen(from, project(viewProjection, vec3(held.x, hit.y, held.y)), firm);
+    const seen = belowAt(uv);
     const through = exp(shading.absorb.mul(t1.mul(2)).negate());
     const murk = vec3(shading.tint).mul(vec3(1).sub(through)).add(vec3(shading.tint).mul(0.5));
     return seen.xyz.add(murk.mul(float(1).sub(clamp(seen.w, 0, 1))));

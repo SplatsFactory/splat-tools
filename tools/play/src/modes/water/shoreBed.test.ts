@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { faceAt, insideOutline } from '@splat-tools/io';
+import type { WaterBodyV1 } from '@splat-tools/contracts';
+import { faceAt, insideOutline, poolFloor } from '@splat-tools/io';
 import { volumeAtLevel } from './bedMap';
 import { DAM_CREST, DAM_LAKE } from './damScene';
 import { buildShoreBed, crestAt, faceRadius, footAt, waterRegion } from './shoreBed';
@@ -72,5 +73,27 @@ describe('waterRegion', () => {
     expect(maxZ).toBeGreaterThan(-1);
     expect(minX).toBeLessThan(-3);
     expect(maxX).toBeGreaterThan(3);
+  });
+});
+
+describe('bed of a pool', () => {
+  const outline: [number, number][] = [[0, 0], [6, 0], [6, 3], [0, 3]];
+  const body: WaterBodyV1 = { id: 'p', label: 'P', outline, level: 0, scannedLevel: 0, floorY: -1.5, scanned: 'remove', flow: 0.5, clarity: 1, pool: { rim: 0.1 } };
+  const basin = { floor: poolFloor(body), outline, rim: 0.1, waterline: 0, floorY: -1.5, color: '#ffffff', tiles: '#000000', coping: '#888888' };
+  const pool = buildShoreBed({ region: waterRegion(outline, null, 25, 0.5), shore: outline, floorY: -1.5, basin }, 128);
+  const at = (x: number, z: number) => Math.floor((z - pool.z0) / pool.dx) * pool.nx + Math.floor((x - pool.x0) / pool.dx);
+
+  it('has upright walls that hold the water, and a floor that light finds past them', () => {
+    expect(pool.bed[at(0.1, 1)]).toBe(-1.5);
+    expect(pool.solid[at(0.1, 1)]).toBe(0);
+    expect(pool.bed[at(-0.1, 1)]).toBeGreaterThan(0.1);
+    expect(pool.solid[at(-0.1, 1)]).toBe(1);
+    expect(pool.under![at(-0.1, 1)]).toBe(-1.5);
+  });
+
+  it('knows how far each spot is from the wall', () => {
+    expect(pool.past![at(3, 1.5)]).toBeCloseTo(-1.5, 1);
+    expect(pool.past![at(6.3, 1.5)]).toBeCloseTo(0.3, 1);
+    expect(pool.coping).toBeCloseTo(0.1);
   });
 });

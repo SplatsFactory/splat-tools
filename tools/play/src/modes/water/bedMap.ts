@@ -34,6 +34,10 @@ export interface BedMap {
    * square meter. Below 0: the share of its depth that soaks away per second.
    */
   readonly feed?: Float32Array;
+  /** In a pool, the floor as light and sight meet it. It goes on past the walls, where `solid` is 1. */
+  readonly under?: Float32Array;
+  /** How far the edge of a pool stands over the still water. */
+  readonly coping?: number;
 }
 
 export interface BedMapOptions {

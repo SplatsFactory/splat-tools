@@ -49,6 +49,7 @@ splat-tools/
 │   │   ├── scanShell.ts          # Collision shell around a whole splat
 │   │   ├── solids.ts             # Shell settings, shapes and water as one undoable state
 │   │   ├── shore.ts, clearWater.ts  # Finds a lake from one click; takes scanned water out
+│   │   ├── pool.ts, poolFloor.ts # Finds a swimming pool from one click; its floor, steps and slope
 │   │   ├── level.ts              # Turns splats, solids and camera paths together
 │   │   └── synthetic.ts          # Deterministic 3DGS PLY fixture generator (with SH)
 │   └── ui/                       # @splat-tools/ui — what every page shares (lazy `ui-chrome` chunk)
@@ -176,6 +177,8 @@ The static pipeline also runs on the WebGL2 fallback. Its draw order follows the
 - **Lake Dam** (`shoreBed.ts`, `damScene.ts`): a lake with a traced shoreline whose bed ends in the dam's curved crest. What the simulation sends over the crest feeds the falls. The scene is 0.06 of life size, so gravity is too.
 - **Spring** (`springRun.ts`, `springScene.ts`): a thin film settles over height maps of the ledge, once for each of four tap openings when the scene loads. Where it runs over the lip decides where strands fall, how thick they are, and where they hit the stone below and the pool. A bank around the hollow holds the pool, because the splat's own ground leaks. Past the pool the ground soaks the water up.
 - `Spring.ts` and `springShading.ts` draw that water. The splats they add stand still and are only windows: each pixel works out the shape of the water it looks at, what it bends and what it mirrors, from how long ago that water left the pipe. Neighboring windows add up to exactly one layer, so none can be made out. `WaterShading.shallow` is for a pool this small: its shore follows the ground, not the grid, and the view into it draws only the splats around it.
+- **Pool** (`pool` in the water file, `Basin.ts`): clear water in a basin of its own. A splat seldom has a pool's floor, only a dark mirror of the sky, so the floor, walls, tiles and the coping's face are drawn from the outline, the depths and a color. One unit is one meter, so ripples are as large as real ones. Seen through the water, floor and walls are looked up where the bent ray meets them (`meetBasin`).
+- A pool uses the same traced caustics as everything else. [Heightfield caustics](https://www.cemyuksel.com/research/heightfield_caustics/) need a flat floor; these land on the steps, the slope and in the shade of the walls.
 - The water that was scanned is taken out of both scene files, apart from a few thin dribbles at the spring. The spring's own height maps are in `cedar-spring.beds`.
 
 **The dam's file** is `apps/hub/public/demos/lake-summit-dam.ply`, part of the site like the other examples, so Cloudflare keeps it close to visitors. It used to load from the R2 bucket behind `assets.monroes.space`, where now and then a load took 10 seconds or more.
@@ -189,6 +192,8 @@ The static pipeline also runs on the WebGL2 fallback. Its draw order follows the
 
 - `scanShell.ts` in `packages/io` builds the shell over the whole splat rather than one block around its middle. Shapes and patches are added by hand.
 - `findShore` spreads out from one click until it meets the bank, and marks where the ground drops away as the spill edge. It cannot always tell a drop from a place where the splat ends, so every mark can be dragged, drawn over or deleted. In a landscape the level is the height that most flat spots between the banks lie at (`film.ts`), so it does not matter where on the lake someone clicks. `clearWater` takes the scanned water out when the splat is shown. The file itself is never changed.
+- `findPool` runs first: a pool is a hole in a flat deck, so the click spreads out below the deck's height until the coping stops it. It guesses the waterline, the coping's height, the colors and a usual depth. Where the deck isn't flat all around, `findShore` takes over. Kind switches between Lake and Pool. Steps and Slope are lines drawn across the pool, and `poolFloor.ts` makes the floor from them.
+- Everything a pool adds to the water file is optional. A file without `pool` is a lake, as before.
 - Water runs the marked water if there is some (`modes/water/fileWater.ts`), one body at a time, then an example's own scene, and otherwise fills the splat from its floor.
 - Waves only stay steady while they cross less than a cell per step. `WaterSim.ts` therefore shortens time in small pools, and lets heaped water carry waves only up to `WAVE_HEAP`.
 

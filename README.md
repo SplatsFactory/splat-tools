@@ -13,7 +13,7 @@ See [docs/ARCHITECTURE_AND_UX_SPEC.md](docs/ARCHITECTURE_AND_UX_SPEC.md) for the
 - `tools/merge`: **Merge** lines up two splats of one place and makes them one: click the same three spots in both.
 - `tools/sky`: **Sky** gives a splat a clean sky and removes floaters.
 - `tools/collision`: **Collision** builds a solid shell around a splat, with patches and shapes added by hand, and drops balls on it.
-- `tools/water`: **Water** runs real water in a splat. Edit Water finds a lake from one click, then lets you correct its outline, spill edge, source and dry patches.
+- `tools/water`: **Water** runs real water in a splat. Edit Water finds a lake or a swimming pool from one click, then lets you correct its outline, a lake's spill edge, source and dry patches, or a pool's depth, slope and steps.
 - `tools/play`: **Cloth** and **Squish**, and the WebGPU view that every page draws with. Squish lifts the main object off its ground and makes it soft.
 - `tools/flight`: **Camera** makes a camera path: drawn on a map, flown with keyboard and mouse, or through views you place one by one. Then it rides along it.
 - `tools/flight-cli`: Node CLI and local editors that check a drawn camera path and record it frame by frame to MP4/WebM. Not part of the website. See its [README](tools/flight-cli/README.md).
