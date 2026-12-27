@@ -1,6 +1,7 @@
 import {
   evaluateFlightClearance,
   hasViews,
+  type ClearanceOptions,
   type ColliderDocumentV1,
   type DrawnFlightV1,
   type FlightClearanceReport,
@@ -331,16 +332,17 @@ export function buildFlightDocumentFromDraft(draft: {
 export function computeAutoLiftHeight(
   flight: DrawnFlightV1,
   colliders: ColliderDocumentV1,
-  minClearance = 0.35
+  minClearance = 0.35,
+  waterAt?: ClearanceOptions['waterAt']
 ): { safeHeight: number; lifted: boolean; report: FlightClearanceReport } {
   if (!flight.height || !('value' in flight.height) || flight.height.value === undefined) {
     // Cannot lift without a scalar height value
-    const report = evaluateFlightClearance(flight, colliders, { minClearance });
+    const report = evaluateFlightClearance(flight, colliders, { minClearance, waterAt });
     return { safeHeight: 0, lifted: false, report };
   }
 
   let currentHeight = flight.height.value;
-  let report = evaluateFlightClearance(flight, colliders, { minClearance });
+  let report = evaluateFlightClearance(flight, colliders, { minClearance, waterAt });
   let iterations = 0;
   const maxIterations = 5;
 
@@ -356,7 +358,7 @@ export function computeAutoLiftHeight(
         value: currentHeight
       }
     };
-    report = evaluateFlightClearance(liftedFlight, colliders, { minClearance });
+    report = evaluateFlightClearance(liftedFlight, colliders, { minClearance, waterAt });
     iterations++;
   }
 

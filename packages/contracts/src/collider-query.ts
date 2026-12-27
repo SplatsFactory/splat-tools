@@ -470,7 +470,12 @@ export function evaluateFlightClearance(
 export interface ClearanceOptions {
   minClearance?: number;
   samples?: number;
+  /** How high water stands at a spot seen from above, or null where there is none. Keeps the camera over it. */
+  waterAt?: (x: number, z: number) => number | null;
 }
+
+/** What a violation names when it is water that is in the way. */
+const WATER = { nearestColliderId: 'water', nearestColliderLabel: 'Water' } as const;
 
 /** The same for any path. `positionAt` says where the camera is, from 0 to 1. */
 export function evaluatePathClearance(
@@ -487,7 +492,9 @@ export function evaluatePathClearance(
   for (let i = 0; i < samples; i++) {
     const s = i / samples;
     const point = positionAt(s);
-    const res = queryPointClearance(point, colliders);
+    const solid = queryPointClearance(point, colliders);
+    const over = point[1] - (options?.waterAt?.(point[0], point[2]) ?? -Infinity);
+    const res = over < solid.clearance ? { ...WATER, clearance: over } : solid;
     if (res.clearance < minFound) minFound = res.clearance;
     if (res.clearance < minClearance && res.nearestColliderId) {
       violations.push({

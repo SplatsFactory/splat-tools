@@ -10,7 +10,6 @@ import {
   outlineBetween,
   pickAround,
   pickWater,
-  scanExtent,
   simplifyLine,
   spillOf,
   startWater,
@@ -34,11 +33,11 @@ import {
   type Page,
   type ToolHost
 } from '@splat-tools/ui';
-import { fileWaterSetup, waterScale } from '../../play/src/modes/water/fileWater';
-import { customWaterSetup, exampleWater, type WaterSetup } from '../../play/src/modes/water/waterScenes';
-import { isTurned, loadFlat } from '../../play/src/splat/openSplat';
+import { openWater, underItsSky, type OpenWater } from '../../play/src/modes/water/openWater';
+import { customWaterSetup } from '../../play/src/modes/water/waterScenes';
+import { isTurned } from '../../play/src/splat/openSplat';
 import { SplatView } from '../../play/src/splat/SplatView';
-import { commit, documentOf, showOpen, skyColor, type Shown } from '../../play/src/splat/work';
+import { commit, showOpen, type Shown } from '../../play/src/splat/work';
 import { Marks, MARKS, type Mark } from './marks';
 import { Running } from './running';
 import './water.css';
@@ -93,7 +92,7 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
   /** A change still being made with a slider or a drag. Undo sees only the end of it. */
   let draft: SolidState | null = null;
   let spill: { readonly body: WaterBodyV1; readonly read: Spill | null } | null = null;
-  let waterId = '';
+  let waterId = splat.work.water?.which ?? '';
   let mark: Mark | null = 'Outline';
   let adding = false;
   /** Whether the camera was put somewhere yet. */
@@ -111,6 +110,11 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
     const it = body();
     if (!it) throw new Error('Mark some water first');
     return it;
+  };
+  /** Height of water this deep in the marked body, if there is one. */
+  const overFloor = (depth: number): number | undefined => {
+    const it = body();
+    return it ? it.floorY + depth : undefined;
   };
   const metersPerUnit = () => (draft ?? splat.work.solids!.current).metersPerUnit;
   const fail = (error: unknown) => {
@@ -163,7 +167,10 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
       else fail('Click a surface');
     }
   });
-  view.onDrawn = () => marks.paint();
+  view.onDrawn = () => {
+    marks.paint();
+    if (running && performance.now() - told > 250) status();
+  };
 
   /** The wall under a body's spill. Read again only when that body changes. */
   function spillNow(it: WaterBodyV1): Spill | null {
@@ -255,7 +262,7 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
   // Running and editing
 
   /** Where the camera stands, or null while the splat still loads and there is no view yet. */
-  const lookNow = (): Look | null => running?.look() ?? (placed ? view.look() : null);
+  const lookNow = (): Look | null => (placed ? view.look() : null);
 
   function stop(): Look | null {
     const look = lookNow();
@@ -264,35 +271,23 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
     return look;
   }
 
-  interface Chosen {
-    readonly setup: WaterSetup;
-    readonly scale: number;
-  }
-
   /**
    * What runs: the water that was marked, else the water the example is known for, else a flood over the floor.
    * `onPart` gets it early, with what there is of a splat that is still loading.
    */
-  async function choose(onPart: (part: Chosen) => void): Promise<Chosen> {
-    const chosen = await chooseWater(onPart);
-    const sky = splat.file && skyColor(await loadFlat(splat));
-    return sky ? { ...chosen, setup: { ...chosen.setup, sky, outdoors: true } } : chosen;
+  async function choose(onPart: (part: OpenWater) => void): Promise<OpenWater> {
+    const water = await openWater(splat, waterId, onPart);
+    if (!water || body()) shown ??= await showOpen(splat);
+    return water ?? { setup: await underItsSky(splat, customWaterSetup(splat.name, need().cloud)), scale: 1 };
   }
 
-  async function chooseWater(onPart: (part: Chosen) => void): Promise<Chosen> {
+  /** Keeps how the water runs, for the other pages and the next visit. Marked water keeps its level itself. */
+  function keep(changed = true, level?: number): void {
+    if (!running) return;
     const it = body();
-    if (!it) {
-      // An example is no longer itself once another splat was merged into it. A new sky does no harm.
-      const itself = !isTurned(splat) && (!splat.file || splat.work.sky?.applied);
-      const known = itself ? await exampleWater(splat, splat.file ? undefined : (setup) => onPart({ setup, scale: 1 })) : null;
-      if (known) return { setup: known, scale: 1 };
-    }
-    shown ??= await showOpen(splat);
-    const { cloud } = shown;
-    if (!it) return { setup: customWaterSetup(splat.name, cloud), scale: 1 };
-    await breathe();
-    const setup = fileWaterSetup(splat.name, cloud, documentOf(shown), own().indexOf(it))!;
-    return { setup, scale: waterScale(scanExtent(cloud)) };
+    const { sun, depth } = running;
+    splat.work.water = { changed: changed || (splat.work.water?.changed ?? false), sun, depth: it ? null : depth, which: it?.id ?? null };
+    if (it && level !== undefined && level !== it.level) changeBody({ ...it, level });
   }
 
   /** Starts the water. With `look` the camera stays there. */
@@ -314,13 +309,15 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
     }
     const { device } = view;
     let begun = false;
-    const begin = ({ setup, scale }: Chosen) => {
+    const begin = (water: OpenWater) => {
       if (gone || mine !== turns) return;
-      if (begun) return running?.grow(setup.scene);
+      if (begun) return running?.grow(water.setup.scene);
       stop();
-      running = new Running(view, device, setup, scale, look, () => {
-        if (performance.now() - told > 250) status();
-      });
+      const { water: left } = splat.work;
+      running = new Running(view, device, water, left, look);
+      // Back from another page it is the water it was, not water that starts over.
+      if (left && !placed) running.settle();
+      keep(false);
       placed = true;
       begun = true;
       refresh();
@@ -392,6 +389,7 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
           if ('sun' in a) it.sun = finite(a.sun, 'sun', ...SUN);
           if (typeof a.paused === 'boolean') it.paused = a.paused;
           if (typeof a.stir === 'boolean') it.stirring = a.stir;
+          if ('depth' in a || 'sun' in a) keep(true, 'depth' in a ? overFloor(it.depth) : undefined);
           refresh();
         }
       },
@@ -413,7 +411,9 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
       reset: {
         about: 'Starts the running water over, without balls',
         run: () => {
-          needRunning().startOver();
+          const it = needRunning();
+          it.startOver();
+          if (splat.work.water?.changed) keep(true, overFloor(it.depth));
           refresh();
         }
       },
@@ -608,9 +608,7 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
     if (key === 'level' && running) {
       running.depth = value;
       frame.slide('level', value, levelText(running));
-      const it = body();
-      // Marked water keeps the level it was given while it ran.
-      if (done && it) changeBody({ ...it, level: it.floorY + value });
+      if (done) keep(true, overFloor(value));
       return;
     }
     if (!editing) return;

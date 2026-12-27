@@ -64,6 +64,20 @@ export function skyColor({ sky }: GaussianSplatScene): [number, number, number] 
   return sum;
 }
 
+/** An example is no longer itself once it was turned or another splat was merged into it. A new sky does no harm. */
+export const isItself = (splat: OpenSplat): boolean => !isTurned(splat) && (!splat.file || Boolean(splat.work.sky?.applied));
+
+/** Examples with water of their own. Where it is part of the place it always runs, the others are flooded on the Water page. */
+const WATERS: Partial<Record<OpenSplat['id'], 'part' | 'flood'>> = { dam: 'part', spring: 'part', sr22: 'flood', atelier: 'flood' };
+
+/** Whether real water runs in the open splat on every page that shows it, not only on the Water page. */
+export function hasWater(splat: OpenSplat): boolean {
+  const { solids, water } = splat.work;
+  if (solids?.current.water.length) return true;
+  const own = isItself(splat) && WATERS[splat.id];
+  return own === 'part' || (own === 'flood' && water !== undefined);
+}
+
 export interface Shell {
   readonly document: ColliderDocumentV1;
   readonly hull: ExtractedCollisionHull;

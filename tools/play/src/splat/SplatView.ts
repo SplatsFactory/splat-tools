@@ -8,6 +8,7 @@ import { selectAntialias } from '../runtime/antialias';
 import { FramePerf } from '../runtime/framePerf';
 import { drawTimer, perfCommands } from '../runtime/perfCommands';
 import { OUTDOORS, outdoorBackdrop, type BackdropScene } from './backdrop';
+import { enlargeCamera } from './enlarge';
 import { WebGPUSplatMesh, type SplatShading } from './WebGPUSplatMesh';
 import type { GaussianSplatScene } from './types';
 import { homeLook, type Shown } from './work';
@@ -26,9 +27,19 @@ export interface SplatViewOptions {
   readonly movingPixels?: number;
 }
 
-/** The open splat on screen, its camera, and when it is drawn. */
+/** What draws the splat in place of the view, such as running water. */
+export interface Guest {
+  /** How much bigger than the splat it draws. */
+  readonly scale: number;
+  /** Runs right before every frame, with a camera that stands in the bigger splat. */
+  frame(dt: number, camera: T.PerspectiveCamera, width: number, height: number): void;
+}
+
+/** The open splat on screen, its camera, and when it is drawn. Everything here is in the splat's own size. */
 export class SplatView {
   readonly scene = new T.Scene();
+  /** For what a page draws over the splat, in the splat's own size. Water doesn't mirror it. */
+  readonly over = new T.Group();
   readonly camera = new T.PerspectiveCamera(45, 1, 0.05, 200);
   readonly renderer: WebGPURenderer;
   readonly orbit: OrbitControls;
@@ -40,6 +51,8 @@ export class SplatView {
   /** Runs after every frame. */
   onDrawn: (() => void) | null = null;
 
+  private guest: Guest | null = null;
+  private readonly bigger = new T.PerspectiveCamera();
   private splats: WebGPUSplatMesh | null = null;
   private sky: WebGPUSplatMesh | null = null;
   /** How far one has to see for all of the sky to show. */
@@ -82,10 +95,12 @@ export class SplatView {
       this.wake();
     });
     this.resize = new ResizeObserver(() => this.fit());
+    this.scene.add(this.over);
   }
 
   async start(): Promise<void> {
     await this.renderer.init();
+    this.camera.coordinateSystem = this.renderer.coordinateSystem;
     this.resize.observe(this.view);
     this.fit();
     this.frame = requestAnimationFrame(this.tick);
@@ -145,13 +160,17 @@ export class SplatView {
     return { eye: this.camera.position.toArray(), target: this.orbit.target.toArray() };
   }
 
-  /** Hides the splat while something else draws it, and hands back a plain backdrop. */
-  lend(): void {
+  /** Hides the splat while something else draws it, on a plain backdrop. The camera stays where it is. */
+  lend(guest: Guest): void {
+    this.guest = guest;
+    this.over.scale.setScalar(guest.scale);
     for (const splats of [this.splats, this.sky]) if (splats) splats.mesh.visible = false;
     this.light(false);
   }
 
   takeBack(): void {
+    this.guest = null;
+    this.over.scale.setScalar(1);
     if (this.splats) this.splats.mesh.visible = true;
     if (this.sky) this.sky.mesh.visible = this.skyReach > 0;
     this.light(this.outdoors);
@@ -251,7 +270,8 @@ export class SplatView {
   private readonly tick = (now: number) => {
     this.frame = requestAnimationFrame(this.tick);
     this.orbit.update();
-    if (!this.onStep && !this.filming && now > this.until) {
+    const { guest } = this;
+    if (!this.onStep && !guest && !this.filming && now > this.until) {
       this.last = now;
       return;
     }
@@ -265,9 +285,15 @@ export class SplatView {
     if (!w || !h) return;
     this.camera.updateMatrixWorld();
     this.onStep?.(dt, w, h);
-    for (const splats of [this.sky, this.splats]) if (splats?.mesh.visible) splats.update(this.camera, w, h);
+    const camera = guest && guest.scale !== 1 ? enlargeCamera(this.camera, guest.scale, this.bigger) : this.camera;
+    if (guest) {
+      this.over.visible = false;
+      guest.frame(dt, camera, w, h);
+      this.over.visible = true;
+    }
+    for (const splats of [this.sky, this.splats]) if (splats?.mesh.visible) splats.update(camera, w, h);
     const stepped = performance.now();
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.render(this.scene, camera);
     const drawn = performance.now();
     this.perf.add('step', stepped - from);
     this.perf.add('render', drawn - stepped);

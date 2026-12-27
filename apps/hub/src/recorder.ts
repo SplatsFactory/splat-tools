@@ -15,7 +15,7 @@ export function mountRecorder(hub: Hub, button: HTMLButtonElement) {
   let recorder: MediaRecorder | null = null;
   let clock = 0;
 
-  const start = () => {
+  const start = async () => {
     const page = hub.page;
     const canvas = page?.canvas?.();
     const format = typeof MediaRecorder === 'undefined' ? undefined : FORMATS.find(([type]) => MediaRecorder.isTypeSupported(type));
@@ -24,7 +24,7 @@ export function mountRecorder(hub: Hub, button: HTMLButtonElement) {
     const name = fileName(hub.splat, hub.route, extension);
     const parts: Blob[] = [];
     const stream = canvas.captureStream(60);
-    recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: BITS });
+    const mine = (recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: BITS }));
     recorder.ondataavailable = (e) => e.data.size && parts.push(e.data);
     recorder.onstop = () => {
       stream.getTracks().forEach((t) => t.stop());
@@ -37,9 +37,13 @@ export function mountRecorder(hub: Hub, button: HTMLButtonElement) {
     };
     // Another page takes the view away: keep what was filmed.
     stream.getVideoTracks()[0]?.addEventListener('ended', stop);
-    page?.recording?.(true);
-    recorder.start(1000);
     button.classList.add('on');
+    label.textContent = 'Stop 0:00';
+    await page?.recording?.(true);
+    // Someone may have pressed Stop or gone to another page while the page got ready.
+    if (recorder !== mine) return;
+    if (hub.page !== page) return stop();
+    recorder.start(1000);
     const from = performance.now();
     const tick = () => {
       const seconds = Math.floor((performance.now() - from) / 1000);
@@ -51,6 +55,8 @@ export function mountRecorder(hub: Hub, button: HTMLButtonElement) {
   };
   const stop = () => {
     if (recorder?.state === 'recording') recorder.stop();
+    // Nothing was filmed yet.
+    else recorder?.onstop?.(new Event('stop'));
   };
   return {
     get on() {

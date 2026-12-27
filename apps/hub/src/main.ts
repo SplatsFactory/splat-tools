@@ -226,7 +226,7 @@ async function mount(next: RouteId, from = stand()): Promise<void> {
   const mine = ++epoch;
   const before = splat;
   // Work on an example is a choice too: it comes along to the next page.
-  if (!picked && splat && (splat.work.path || splat.work.solids?.canUndo)) picked = splat;
+  if (!picked && splat && (splat.work.path || splat.work.water?.changed || splat.work.solids?.canUndo)) picked = splat;
   page?.unmount();
   page = null;
   route = next;
