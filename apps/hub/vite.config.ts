@@ -1,10 +1,26 @@
-import { defineConfig } from 'vite';
+import { appendFile, copyFile } from 'node:fs/promises';
+import { defineConfig, type Plugin } from 'vite';
 import { resolve } from 'node:path';
 
 const root = resolve(__dirname, '../..');
 
+/**
+ * What the host does when a file isn't there (#26). It answers 404 with the home page, and `_headers` lets browsers keep
+ * only the files that are there. A rule for all of /assets/ would let them keep the 404 as well.
+ */
+const missingFiles: Plugin = {
+  name: 'missing-files',
+  apply: 'build',
+  async writeBundle({ dir }, files) {
+    const rules = Object.keys(files).filter((file) => file.startsWith('assets/')).map((file) => `\n/${file}\n  Cache-Control: public, max-age=31536000, immutable\n`);
+    await appendFile(`${dir}/_headers`, rules.join(''));
+    await copyFile(`${dir}/index.html`, `${dir}/404.html`);
+  }
+};
+
 export default defineConfig({
   root: __dirname,
+  plugins: [missingFiles],
   resolve: {
     alias: {
       '@splat-tools/contracts': resolve(root, 'packages/contracts/src/index.ts'),

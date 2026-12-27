@@ -1,11 +1,9 @@
 import type { Quat4, ToolCommandRegistry } from '@splat-tools/contracts';
 import type { ExampleId, Look, MountPage, OpenSplat, Page, ToolHost } from '@splat-tools/ui';
 import type { Hub } from './hub';
+import { pageAt, type PageId, type RouteId } from './addresses';
 import { load } from './again';
 import './style.css';
-
-type PageId = 'merge' | 'sky' | 'collision' | 'water' | 'cloth' | 'squish' | 'camera';
-type RouteId = 'home' | PageId;
 
 declare global {
   interface Window {
@@ -88,7 +86,6 @@ const SAME: Quat4 = [0, 0, 0, 1];
 /** Splats come out of training upside down. */
 const UPRIGHT: Quat4 = [1, 0, 0, 0];
 
-const isPage = (id: string): id is PageId => Object.hasOwn(LOADERS, id);
 const isExample = (id: string | null): id is ExampleId => EXAMPLES.some(([e]) => e === id);
 
 const examples = new Map<ExampleId, OpenSplat>();
@@ -260,13 +257,10 @@ async function mount(next: RouteId, from = stand()): Promise<void> {
 function follow(): void {
   const { pathname } = location;
   const query = new URLSearchParams(location.search);
-  const [scene, mode] = [query.get('scene'), query.get('mode')];
-  let name = pathname.split('/')[1];
-  if (name === 'play') name = mode === 'water' ? 'water' : mode === 'tet' || mode === 'squish' ? 'squish' : 'cloth';
-  else if (name === 'physics' || name === 'colliders') name = 'collision';
-  else if (name === 'flight') name = 'camera';
+  const scene = query.get('scene');
+  const name = pathname.split('/')[1];
   if (isExample(scene)) picked = example(scene);
-  const next = isPage(name) ? name : 'home';
+  const next = pageAt(name, query.get('mode'));
   query.delete('scene');
   query.delete('mode');
   const rest = query.size ? `?${query}` : '';

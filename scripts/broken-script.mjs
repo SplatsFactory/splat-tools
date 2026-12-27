@@ -22,8 +22,9 @@ const browser = await chromium.launch({ args: ['--enable-unsafe-webgpu', '--use-
 /**
  * Opens Sky while the file that matches `broken` comes back wrong once.
  * `missing`: it isn't there the first time, instead of the kept home page. `until`: nor later, before "Try again".
+ * `twice`: without it nothing starts, so what counts is the next visit.
  */
-async function check(name, broken, { missing = false, until = false } = {}) {
+async function check(name, broken, { missing = false, until = false, twice = false } = {}) {
   const answers = [];
   let gone = until;
   const proxy = http.createServer(async (request, reply) => {
@@ -51,7 +52,12 @@ async function check(name, broken, { missing = false, until = false } = {}) {
   };
   let result;
   try {
-    await page.goto(`http://127.0.0.1:${proxy.address().port}/sky`);
+    const address = `http://127.0.0.1:${proxy.address().port}/sky`;
+    await page.goto(address);
+    if (twice) {
+      await page.goto('about:blank');
+      await page.goto(address);
+    }
     result = await outcome();
     if (until) {
       gone = false;
@@ -72,7 +78,8 @@ const results = await Promise.all([
   check("the page's script", /tool-sky-.*js$/),
   check('a script that it imports', /splat-gpu-.*js$/),
   check('its stylesheet, missing once', /ui-chrome-.*css$/, { missing: true }),
-  check("the page's script, missing until Try again", /tool-sky-.*js$/, { until: true })
+  check("the page's script, missing until Try again", /tool-sky-.*js$/, { until: true }),
+  check("the site's first script, missing once, on the next visit", /index-.*js$/, { missing: true, twice: true })
 ]);
 await browser.close();
 console.log(results.every(Boolean) ? 'PASS' : 'FAIL');
