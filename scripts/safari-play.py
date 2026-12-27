@@ -139,6 +139,22 @@ try:
             if run('squish', 'getPerf')['splatCount'] < 10000:
                 raise RuntimeError(example + ' did not load')
             click('Bounce')
+        # Two made-up splats that belong together, with their spots.
+        go('merge')
+        run('merge', 'load_synthetic', spots=True)
+        drawn('merge')
+        click('Together')
+        wait_for("window.splatTools.merge && document.querySelector('.merge.together')")
+        click('Tint')
+        click('Side by Side')
+        run('merge', 'remove_landmark', id='4')
+        click('Undo')
+        merge = run('merge', 'get_state')
+        if merge['status'] != 'Fits well' or len(merge['spots']) != 4:
+            raise RuntimeError('The splats do not fit: ' + json.dumps(merge))
+        print('Saves', run('hub', 'save', what='Merged Splat', download=False)['name'], flush=True)
+        wait_for("document.querySelector('.splat-btn').textContent.includes('first-merged')")
+        drawn('merge')
         if js('return window.blocked.length'):
             raise RuntimeError('CSP violation: ' + js('return window.blocked.join()'))
     errors = [m['text'][:180] for m in call('browser_console_messages', limit=100) if m['level']=='error']

@@ -51,18 +51,13 @@ splat-tools/
 │   │   ├── shore.ts, clearWater.ts  # Finds a lake from one click; takes scanned water out
 │   │   ├── level.ts              # Turns splats, solids and camera paths together
 │   │   └── synthetic.ts          # Deterministic 3DGS PLY fixture generator (with SH)
-│   ├── viewer/                   # @splat-tools/viewer (camera, picking, minimap, adapter)
-│   │   ├── adapter.ts            # SplatViewerAdapter contract (single, inset, overlay, pick)
-│   │   ├── inMemory.ts           # Deterministic headless viewer for replay tests
-│   │   ├── minimap.ts            # 2D top-down XZ projection + hit testing
-│   │   └── playcanvas.ts         # Lazy PlayCanvas adapter factory (never in hub bundle)
 │   └── ui/                       # @splat-tools/ui — what every page shares (lazy `ui-chrome` chunk)
 │       ├── host.ts               # OpenSplat, Page and ToolHost: what the hub and a page know of each other
 │       ├── frame.ts              # View, panel, bottom bar, sliders and buttons
 │       ├── commands.ts           # Helpers for command lists
 │       └── chrome.css
 ├── tools/                        # One lazy chunk each
-│   ├── merge/                    # Merge (PlayCanvas): two splats become one
+│   ├── merge/                    # Merge: two splats become one
 │   ├── sky/                      # Sky: a clean sky, floaters removed
 │   ├── collision/                # Collision: shell, patches, shapes, test balls
 │   ├── water/                    # Water: runs it, and marks where it goes
@@ -87,14 +82,14 @@ splat-tools/
 ```
 
 ### Dependency Rules
-1. `packages/contracts` and `packages/io` have **zero DOM and zero PlayCanvas imports** — they run identically in the browser, Web Workers, Node CLIs, and future Splats Lab bridge scripts.
-2. `apps/hub` imports **only** lightweight types and lazy `() => import(...)` loaders for `tools/*`. Visiting `/` must never download a page or PlayCanvas.
+1. `packages/contracts` and `packages/io` have **zero DOM and zero renderer imports** — they run identically in the browser, Web Workers, Node CLIs, and future Splats Lab bridge scripts.
+2. `apps/hub` imports **only** lightweight types and lazy `() => import(...)` loaders for `tools/*`. Visiting `/` must never download a page.
 3. Pages know nothing of each other. They share the open splat through `ToolHost`, and draw it with `tools/play/src/splat`, which any page may import.
 4. What a page looks like comes from `@splat-tools/ui`. Pages and the lazy menus import it; the hub entry takes only its types, so it stays out of the shell budget.
 
 ### One Open Splat
 
-Someone works on one splat at a time (Monroe, 2026-12-27). The hub holds it as an `OpenSplat`: its file or example, how it is turned, and `work`: collision and water (`solids`), a camera path (`path`) and an applied sky (`sky`). A page reads and changes `host.splat.work`, so what is made on one page is there on the next, with nothing to save in between. Until someone opens or changes a splat, each page shows the example that suits it best. Everything lives in page memory only.
+Someone works on one splat at a time (Monroe, 2026-12-27). The hub holds it as an `OpenSplat`: its file or example, how it is turned, and `work`: collision and water (`solids`), a camera path (`path`), an applied sky (`sky`), and the second splat with its spots (`merge`). A page reads and changes `host.splat.work`, so what is made on one page is there on the next, with nothing to save in between. Until someone opens or changes a splat, each page shows the example that suits it best. Everything lives in page memory only.
 
 The top bar is the same everywhere:
 
@@ -125,7 +120,6 @@ The last two are saved as `track.views` in `FlightDocumentV1`: where the camera 
 | `.ui-rail.glass` | The one panel, right |
 | `.ui-foot` + `.ui-bar.glass` | Bottom left: Pause, Reset and what else acts on time |
 | `.ui-chip.glass` | One line of status, only when there is something to say |
-| `.ui-hud` + `.ui-group.glass` | Merge only, until it gets the same layout |
 
 Below 760 px the view stacks above the panel. Labels name the function only; pages carry no explanatory copy.
 
@@ -133,7 +127,7 @@ Below 760 px the view stacks above the panel. Labels name the function only; pag
 
 ### Splat Rendering & Timings
 
-Every page but Merge draws splats with three.js `WebGPURenderer` through two pipelines in `tools/play/src`.
+Every page draws splats with three.js `WebGPURenderer` through two pipelines in `tools/play/src`.
 
 | Splats | Used by | Data | Sort |
 | --- | --- | --- | --- |
@@ -150,7 +144,7 @@ A file without ground, such as an object that is already cut out, stays as it is
 
 The static pipeline also runs on the WebGL2 fallback. Its draw order follows the camera a frame or two behind, because the worker answers asynchronously. The first sort of a scene, forced sorts, and browsers without workers sort on the main thread.
 
-**Antialiasing.** The WebGPU renderer uses 4x MSAA only when it draws below 1.5 device pixels per CSS pixel on a desktop GPU (`runtime/antialias.ts`). On denser displays it is off: multisampling every overlapping splat roughly halved the frame rate, and splats have no hard edges to smooth. Mesh edges and one-pixel lines (poles, grids, collider wireframes) are slightly stepped without it. `?aa=1` and `?aa=0` force it on or off, and `getPerf` reports the choice as `msaaSamples`. The WebGL2 fallback never antialiases.
+**Antialiasing.** The WebGPU renderer uses 4x MSAA only when it draws below 1.5 device pixels per CSS pixel on a desktop GPU (`runtime/antialias.ts`). On denser displays it is off: multisampling every overlapping splat roughly halved the frame rate, and splats have no hard edges to smooth. Mesh edges and one-pixel lines (poles, grids, collider wireframes) are slightly stepped without it. `?aa=1` and `?aa=0` force it on or off, and `getPerf` reports the choice as `msaaSamples`. Merge never antialiases, because it draws nothing but splats. The WebGL2 fallback never antialiases.
 
 **A sky** is part of a PLY file, after the splats of the place (`comment splats_fix_sky_v1`). `loaders.ts` keeps the two apart as `GaussianSplatScene.sky`, so sizes, collision and picking don't see a dome around the place. Merge leaves it out.
 
@@ -189,46 +183,30 @@ GPU draw time from timestamp queries overstates the cost when frames queue up. T
 
 ---
 
-## 3. `/merge` v2 UX & Architecture Fixes over v1
+## 3. Merge
 
-### Why v1 (`splat-align-workbench`) Felt Clunky
+Merge lines up two splats of one place and makes them one. The open splat is the first: it stays where it is. The second splat, the spots and the fit are `work.merge` of the open splat, as steps that can be undone, so they are still there after a visit to another page.
 
-| Pain Point in v1 | Impact on Humans | Impact on Agents |
-| --- | --- | --- |
-| **3 simultaneous WebGL canvases** (`target`, `source`, `overlay`) | Heavy VRAM/GPU load; frame drops on 2–5M splat scenes; cramped screen layout. | Slow/flaky Playwright renders; hard to capture clean visual checks. |
-| **Manual sidebar pick-arming loop** | Click sidebar "Pick Target A" → click canvas → click source → return to sidebar for B; no undo/redo or shortcuts. | Brittle DOM selectors; no programmatic command API. |
-| **Zero spatial overview** | Easy to lose orientation when orbiting inside two unaligned splats with arbitrary Y-up/Y-down flips. | No compact geometric summary of where landmarks sit relative to scene bounds. |
-| **Sim3-only (no ICP refinement)** | Fuzzy splat edge clicks leave 2–10 cm drift; users endlessly re-pick points. | No automated fine-convergence pass after rough landmark correspondence. |
-| **Whole-file `ArrayBuffer` export & no SH rotation (`#7`)** | 3× RAM peak (OOMs on >300 MB PLYs); crashes on mismatched SH schemas; view-dependent colors break after rotation. | Unusable on real multi-million splat Drone+Phone captures. |
-| **Write-only `session.json` & baked-in analytics (`#8`)** | Cannot save work-in-progress and resume later; unnecessary tracking code in core controller. | Cannot pass a session JSON to/from CLI, Splats Lab, or replay an alignment deterministically. |
+**Steps.** Open Second Splat, click the same three spots in both, Fine-Tune, Save.
 
-### Exact `/merge` v2 Fixes
+- **Side by Side** has one view for each splat. A press without a drag puts a spot where the line of sight meets the splat, and a drag only turns the camera. Zooming goes to what is under the pointer, however far that is, so one can go right up to it. A spot is moved by choosing its row or its number and clicking again.
+- **Together** shows both in one view, sorted as one splat, so the second one is hidden where it should be. Tint colors it, the slider makes it fainter. The page goes there by itself once, when the first three spots fit.
 
-1. **Max 2 Active Viewports (Never 3):**
-   - **Pick Mode (default):** Split Target | Source dual-view with linked/independent camera toggle and synchronized FOV.
-   - **Preview Mode:** Single full-bleed Overlay viewport (Target + transformed Source with opacity slider, split-wipe/tint toggle, and 3D residual vectors). Switching modes reuses the viewer context instead of spawning a third WebGL context.
-2. **Always-On 2D Top-Down XZ Minimap:**
-   - Renders opacity-filtered subsampled centroids (~25k–50k points) in XZ (Y-up flight world) with zero WebGL overhead.
-   - Shows live landmark pins (`A, B, C...`), post-solve source footprint overlay, and residual error whiskers so users immediately see scale/heading flips before exporting.
-3. **Frictionless Landmark Picking + Undo/Redo:**
-   - Auto-advance cursor: picking Target `A` automatically arms Source `A`, then advances to Target `B` (press `Esc` to disarm, `⌘Z`/`⇧⌘Z` to undo/redo, `1–9` to jump to pair).
-   - Automatic outlier highlighting (`residual > max(0.05, 2.5 * rmse)`) with one-click toggle-off to test impact on RMSE.
-4. **One-Click Trimmed ICP Refinement:**
-   - Runs pure-TS point-to-point trimmed ICP (`@splat-tools/io/icp`) seeded by the Sim3 solve over dense/opaque splat samples (e.g., top 75% inlier trim fraction, max 20 iterations).
-   - Displays exact before/after RMSE delta and supports instant revert to pure landmark Sim3.
-5. **Streaming/Chunked PLY Export + Full Wigner-D SH Rotation (Closes `#7`):**
-   - Header parsed from a 64 KB slice (`File.slice(0, 65536)`).
-   - Vertices transformed and streamed in bounded chunks (`65,536` vertices/chunk ≈ 16 MB peak) into `Blob` parts or `FileSystemWritableFileStream` (when supported).
-   - Rotates positions `(x, y, z)`, normals `(nx, ny, nz)` if present, log-scales `scale_0..2` (`+ ln(s)`), quaternions `rot_0..3`, **and Spherical Harmonics `f_rest_0..44` via exact Wigner-D matrices for bands $l=1, 2, 3$**.
-   - **Schema Normalization:** When Target and Source have different SH degrees (e.g., Target SH3 + Source SH0), merges into the requested target SH degree (zero-padding missing bands or truncating higher bands) instead of throwing.
-   - **`.sog`** files can't be opened yet.
-6. **First-Class Agent & Splats Lab Contract:**
-   - **Bidirectional `alignment-session.json` v2:** Export AND import/replay sessions across browser `/merge`, Node CLI, and Splats Lab. Includes source/target fingerprints (vertex count, SH degree, bounds, optional SHA-256 of header+sample), coordinate convention, landmarks, coarse Sim3, optional ICP-refined Sim3, per-pair residuals, and provenance.
-   - **Unified Command Bus (`window.splatTools.merge.run(name, args)` + WebMCP):** Mirrors `splat-flight/studio/commands.mjs`. Every UI button, keyboard shortcut, and agent tool call executes the exact same validated command (`get_state`, `load_synthetic`, `set_landmark`, `toggle_landmark`, `solve`, `refine_icp`, `import_session`, `export_session`, `undo`, `redo`, `set_view_mode`).
+**The fit** (`packages/io/src/spots.ts`). `solveSim3` finds turn, size and place from the spots. Each spot is judged by how far off it ends up, as a share of the distance between the spots: up to 2% is good, over 6% doesn't match. With four or more spots the page finds the one that doesn't match, names it and leaves it out. With three it can only say that one is wrong. Spots in one line give no fit. The page says all this in one line, without numbers.
+
+**Fine-Tune** runs `refineSim3Icp` five times with a shorter reach each time, on splats that lie on a surface: not faint, not big. Half of the overlap makes the fit, the other half judges it. Without enough overlap, when the result isn't closer, or when it pulls the spots apart, the old fit stays.
+
+**Saving.** `streamMergedPlyChunks` writes both files into one in chunks, in the coordinates of the first, and turns positions, sizes, rotations and spherical harmonics up to degree 3. A splat with fewer of them gets zeros. A sky is left out, because it would end up between the two. The merged splat becomes the open one. Undo opens the first one again with everything as it was.
+
+**Limits.** Files over 2 GB don't open, because browsers can't read them at once. `.sog` files can't be opened yet.
+
+**Drawing.** Two splats are a lot to draw. While the camera moves, a view draws at most 1.75 million pixels, and all of them once it rests (`SplatViewOptions`).
+
+**For scripts and agents.** `window.splatTools.merge.run(name, args)` does all that people can do: `get_state`, `open_second`, `set_landmark`, `select_landmark`, `remove_landmark`, `set_view_mode`, `set_overlay_style`, `frame_scene`, `refine_icp`, `undo`, `redo`. `load_synthetic` opens a made-up pair. `export_session` and `import_session` read and write `alignment-session.json` v2, also from Merge v1.
 
 ---
 
-## 4. Plugging `splat-flight` into `/flight` Without Duplicating PlayCanvas
+## 4. Plugging `splat-flight` into `/flight`
 
 `splat-flight` already has a remarkably clean split between pure math (`src/scene/scene.mjs`, `src/path/compile.mjs`, `src/path/fit.mjs`, `src/check/check.mjs`), a command layer (`studio/commands.mjs` + `studio/webmcp.mjs`), and a live PlayCanvas monitor (`studio/monitor.mjs`).
 
@@ -236,18 +214,12 @@ GPU draw time from timestamp queries overstates the cost when frames queue up. T
 1. **Single Contract (`@splat-tools/contracts/flight`):**
    - Formalizes `flight.json` v1 (exact parity with `splat-flight/docs/contracts.md`: `version: 1`, `duration`, `fps`, `size`, `fov`, `track.points | track.circle`, `height`, `look` (`ahead | subject | keys`), `speed.slow`, `emptyBackground`, `limits`, and `_`-prefixed note keys).
    - Both `/flight` in the browser, `splat-flight` CLI, and native **Splats Lab** (`Splats#192`) validate against this exact contract.
-2. **Single Viewer Layer (`@splat-tools/viewer`):**
-   - Extracts the common PlayCanvas / SuperSplat viewer lifecycle from `splat-align-workbench`'s `PlayCanvasSplatViewer` and `splat-flight`'s `studio/monitor.mjs`:
-     - Canonical **Y-up flight world** (`flip: [-1, -1, 1]` default for standard Y-down 3DGS PLYs).
-     - **Idle-no-draw** loop (zero GPU burn when camera is stationary).
-     - **Retina pixel-ratio capping** during camera motion (`moving: 1.5, still: 2.0, movingPixels: 1.75M`).
-     - **Single-copy multi-view / inset support** (`createInset` for `/flight`'s 3D overview + camera PiP, and `/merge`'s overlay/split modes).
-     - **Unified camera controls** (`WASD + QE`, mouse orbit/pan, scroll zoom, Shift boost, gamepad).
+2. **One view:** `/camera` draws with `SplatView`, as every page does. PlayCanvas is only used by the CLI in `tools/flight-cli`.
 3. **No saving in between:** the merged splat is the open splat, so Camera draws a path over it right away. Its `.flight.json` goes to `splat-flight record` or Splats Lab for high-res video encoding.
 4. **Graduated Migration Path for `splat-flight`:**
    - Phase A *(done)*: `/camera` makes, checks, rides and saves `.flight.json` files.
    - Done 2026-12-23: the whole `splat-flight` repo now lives in `tools/flight-cli`; `splat-flight` paths in this document mean that folder.
-   - Phase B *(next milestone)*: Move `splat-flight`'s pure `src/path/*`, `src/check/*`, `src/scene/*` and `studio/*` UI into `tools/flight` powered by `@splat-tools/viewer`, while `splat-flight`'s Node CLI imports the same pure modules (zero fork drift).
+   - Phase B *(next milestone)*: Move `splat-flight`'s pure `src/path/*`, `src/check/*`, `src/scene/*` and `studio/*` UI into `tools/flight`, while `splat-flight`'s Node CLI imports the same pure modules (zero fork drift).
 
 ---
 
