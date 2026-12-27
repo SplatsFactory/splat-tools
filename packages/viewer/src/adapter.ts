@@ -58,5 +58,7 @@ export interface SplatViewerAdapter {
   setPickMode(enabled: boolean): void;
   onPick(handler: (result: PickResult) => void): () => void;
   resize(): void;
+  /** For filming: draws every frame, also when nothing moves, and keeps the picture one size. */
+  setFilming?(on: boolean): void;
   dispose(): void;
 }

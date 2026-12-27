@@ -52,6 +52,6 @@ describe('@splat-tools/hub — Analytics CSP & tracker guardrails', () => {
 
   it('does not advertise a false zero-analytics claim in the hub shell', () => {
     expect(mainSource).not.toMatch(/zero analytics|no analytics/i);
-    expect(mainSource).toContain('class="privacy-pill"');
+    expect(mainSource).toContain('Files stay in this browser.');
   });
 });

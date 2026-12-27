@@ -1,0 +1,635 @@
+import type { Vec3, WaterBodyV1 } from '@splat-tools/contracts';
+import {
+  drawOnOutline,
+  freeId,
+  isOutdoors,
+  LENGTH,
+  lengthText,
+  levelRange,
+  lipOf,
+  moveOutlinePoint,
+  outlineBetween,
+  pickAround,
+  pickWater,
+  scanExtent,
+  simplifyLine,
+  spillOf,
+  startWater,
+  withOutline,
+  withSpill,
+  type Point2,
+  type SolidState,
+  type Spill
+} from '@splat-tools/io';
+import {
+  button,
+  errorText,
+  finite,
+  Frame,
+  pageCommands,
+  point3,
+  row,
+  section,
+  slider,
+  type Look,
+  type Page,
+  type ToolHost
+} from '@splat-tools/ui';
+import { fileWaterSetup, waterScale } from '../../play/src/modes/water/fileWater';
+import { customWaterSetup, exampleWater, type WaterSetup } from '../../play/src/modes/water/waterScenes';
+import { isTurned, loadFlat } from '../../play/src/splat/openSplat';
+import { SplatView } from '../../play/src/splat/SplatView';
+import { commit, documentOf, showOpen, skyColor, type Shown } from '../../play/src/splat/work';
+import { Marks, MARKS, type Mark } from './marks';
+import { Running } from './running';
+import './water.css';
+
+const BALLS = { 'Beach Ball': 'beach', Buoy: 'buoy', 'Steel Ball': 'steel' } as const;
+type BallKind = (typeof BALLS)[keyof typeof BALLS];
+const SUN = [25, 85] as const;
+const HINTS: Partial<Record<Mark, string>> = {
+  'Spill Edge': 'Click both ends of the edge the water runs over',
+  Source: 'Click where water pours in',
+  'Dry Patch': 'Click both ends of the dry stretch'
+};
+
+const PANEL =
+  `<div data-for="run">` +
+  section('Water', slider('level', 'Level', 0, 1, 'any'), slider('sun', 'Sun', ...SUN, 1), row('Edit Water')) +
+  section('Throw In', row(...Object.keys(BALLS)), row('Stir')) +
+  `</div><div data-for="edit" hidden>` +
+  section('Edit Water', button('Run Water', 'Run Water', 'class="primary"'), '<div class="wt-list" data-bodies></div>', row('Add Water')) +
+  `<div data-body>` +
+  section('Mark', row('Outline', 'Spill Edge'), row('Source', 'Dry Patch'), '<button type="button" data-action="Delete Mark"></button>') +
+  section('Water in the Splat', row('Keep', 'Remove')) +
+  section(
+    'Look',
+    slider('edit-level', 'Level', 0, 1, 'any'),
+    slider('flow', 'Flow', 0, 1, 0.01),
+    slider('clarity', 'Clarity', 0, 1, 0.01),
+    slider('length', 'Length of the Splat', Math.log10(LENGTH.min), Math.log10(LENGTH.max), 0.002)
+  ) +
+  `</div>${section('Changes', row('Undo', 'Redo'))}</div>`;
+
+const point2 = (v: unknown): Point2 => {
+  if (!Array.isArray(v) || v.length !== 2 || !v.every(Number.isFinite)) throw new Error('Expected [x, z]');
+  return [v[0], v[1]];
+};
+/** Lets the page show that it is busy before a slow part. */
+const breathe = () => new Promise((done) => setTimeout(done, 30));
+
+/** Real water in the open splat. Runs it, and lets people mark where it is. */
+export function mountWater(root: HTMLElement, host: ToolHost): Page {
+  const splat = host.splat!;
+  const frame = new Frame(root, { panel: PANEL, bar: row('Pause', 'Reset'), view: '<canvas class="wt-marks"></canvas>' }, { press, slide });
+  const view = new SplatView(frame.stage, frame.view, frame.canvas);
+
+  let gone = false;
+  /** Counts what was started, so something slow cannot replace something newer. */
+  let turns = 0;
+  let editing = false;
+  let running: Running | null = null;
+  /** The splat with its water still in it. Only loaded for editing. */
+  let shown: Shown | null = null;
+  /** A change still being made with a slider or a drag. Undo sees only the end of it. */
+  let draft: SolidState | null = null;
+  let spill: { readonly body: WaterBodyV1; readonly read: Spill | null } | null = null;
+  let waterId = '';
+  let mark: Mark | null = 'Outline';
+  let adding = false;
+  let note = '';
+  let busy = '';
+
+  const need = (): Shown => {
+    if (!shown) throw new Error('Use Edit Water first');
+    return shown;
+  };
+  const own = (): readonly WaterBodyV1[] => (draft ?? splat.work.solids?.current)?.water ?? [];
+  const body = (): WaterBodyV1 | null => own().find((w) => w.id === waterId) ?? own()[0] ?? null;
+  const needBody = (): WaterBodyV1 => {
+    const it = body();
+    if (!it) throw new Error('Mark some water first');
+    return it;
+  };
+  const metersPerUnit = () => (draft ?? splat.work.solids!.current).metersPerUnit;
+  const fail = (error: unknown) => {
+    if (gone) return;
+    busy = '';
+    frame.fail(errorText(error));
+    refresh();
+  };
+  const say = (text: string) => {
+    busy = text;
+    refresh();
+  };
+
+  // Changes
+
+  function change(next: Partial<SolidState>): void {
+    draft = null;
+    try {
+      commit(need().solids, next);
+    } finally {
+      refresh();
+    }
+  }
+  const swapped = (next: WaterBodyV1) => splat.work.solids!.current.water.map((w) => (w.id === next.id ? next : w));
+  const changeBody = (next: WaterBodyV1) => change({ water: swapped(next) });
+  function tryBody(next: WaterBodyV1): void {
+    draft = { ...splat.work.solids!.current, water: swapped(next) };
+    refresh();
+  }
+
+  const marks = new Marks(view, frame.view, frame.get<HTMLCanvasElement>('.wt-marks'), {
+    addWater(ray) {
+      const { cloud, shape } = need();
+      const [from, toward] = [ray.origin.toArray(), ray.direction.toArray()];
+      const at = pickWater(cloud, from, toward, shape) ?? pickAround(cloud, from, toward);
+      if (at) run('addWater', { at });
+      else fail('Click a surface');
+    },
+    movePoint(index, to, done) {
+      const moved = moveOutlinePoint(needBody(), index, to);
+      if (done) changeBody(moved);
+      else tryBody(moved);
+    },
+    draw: (stroke) => run('drawOutline', { stroke }),
+    spill: (from, to) => run('markSpill', { from, to }),
+    dry: (from, to) => run('markDry', { from, to }),
+    source(ray) {
+      const at = pickAround(need().cloud, ray.origin.toArray(), ray.direction.toArray());
+      if (at) run('markSource', { at });
+      else fail('Click a surface');
+    }
+  });
+  view.onDrawn = () => marks.paint();
+
+  /** The wall under a body's spill. Read again only when that body changes. */
+  function spillNow(it: WaterBodyV1): Spill | null {
+    const old = spill?.body;
+    const same = old?.id === it.id && (draft !== null || (old.spill === it.spill && old.outline === it.outline));
+    if (!spill || !same) spill = { body: it, read: spillOf(need().cloud, it, need().shape) };
+    return spill.read;
+  }
+
+  // Panel
+
+  function refresh(): void {
+    if (gone) return;
+    frame.show('[data-for=run]', !editing);
+    frame.show('[data-for=edit]', editing);
+    for (const name of [...Object.keys(BALLS), 'Stir', 'Pause', 'Reset']) frame.enable(name, running !== null);
+    for (const key of ['level', 'sun']) frame.get<HTMLInputElement>(`[data-key=${key}]`).disabled = !running;
+    frame.rename('Pause', running?.paused ? 'Resume' : 'Pause');
+    frame.press('Stir', running?.stirring ?? false);
+    marks.sync(editing && shown ? { bodies: own(), selected: body(), mark, adding, extent: shown.shape } : null);
+    if (editing) refreshEdit();
+    else refreshRun();
+    view.wake();
+  }
+
+  function refreshRun(): void {
+    if (running) {
+      frame.slide('level', running.depth, levelText(running), running.depths);
+      frame.slide('sun', running.sun, `${Math.round(running.sun)}°`);
+    }
+    status();
+  }
+
+  function levelText({ depth, setup }: Running): string {
+    if (setup.spring) return `${Math.round(depth * 100)}%`;
+    const it = body();
+    if (it) {
+      const over = (it.floorY + depth - (lipOf(it) ?? it.scannedLevel)) * metersPerUnit();
+      return `${over > 0 ? '+' : ''}${lengthText(over)}`;
+    }
+    const { metersPerUnit: real, lipY, lake } = setup;
+    const over = lipY !== undefined && lake ? (lake.floorY ?? 0) + depth - lipY : depth;
+    return `${lipY !== undefined && over > 0 ? '+' : ''}${lengthText(over * real)}`;
+  }
+
+  let told = 0;
+  function status(): void {
+    told = performance.now();
+    const balls = running?.balls ?? 0;
+    frame.say(busy || [running?.status() ?? '', balls ? `${balls} ${balls === 1 ? 'ball' : 'balls'}` : ''].filter(Boolean).join(' · '));
+  }
+
+  function refreshEdit(): void {
+    const it = body();
+    frame.get('[data-bodies]').replaceChildren(
+      ...own().map((w) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.dataset.action = `water:${w.id}`;
+        b.textContent = w.label;
+        b.setAttribute('aria-pressed', String(w === it && !adding));
+        return b;
+      })
+    );
+    frame.press('Add Water', adding);
+    frame.show('[data-body]', it !== null && !adding);
+    frame.enable('Run Water', it !== null || !busy);
+    frame.enable('Undo', shown?.solids.canUndo ?? false);
+    frame.enable('Redo', shown?.solids.canRedo ?? false);
+    if (it && shown && !adding) {
+      for (const m of MARKS) frame.press(m, m === mark);
+      frame.enable('Dry Patch', it.spill !== undefined);
+      const what = { Outline: it, 'Spill Edge': it.spill, Source: it.source, 'Dry Patch': it.spill?.dry }[mark ?? 'Outline'];
+      frame.show('[data-action="Delete Mark"]', Boolean(what));
+      frame.rename('Delete Mark', `Delete ${mark && mark !== 'Outline' ? mark : it.label}`);
+      frame.press('Keep', it.scanned === 'keep');
+      frame.press('Remove', it.scanned === 'remove');
+      const over = (it.level - (lipOf(it) ?? it.scannedLevel)) * metersPerUnit();
+      frame.slide('edit-level', it.level, `${over > 0 && !it.spill ? '+' : ''}${lengthText(over)}`, levelRange(it, spillNow(it)));
+      frame.slide('flow', it.flow, `${Math.round(it.flow * 100)}%`);
+      frame.get<HTMLInputElement>('[data-key=flow]').disabled = !it.spill;
+      frame.slide('clarity', it.clarity, `${Math.round(it.clarity * 100)}%`);
+      const length = shown.shape.long * metersPerUnit();
+      frame.slide('length', Math.log10(length), lengthText(length));
+    }
+    frame.say(busy || [note, adding ? 'Click the water in the splat' : (mark && it && HINTS[mark]) || ''].filter(Boolean).join(' · '));
+  }
+
+  // Running and editing
+
+  function stop(): Look {
+    const look = running?.look() ?? view.look();
+    running?.stop();
+    running = null;
+    return look;
+  }
+
+  /** What runs: the water that was marked, else the water the example is known for, else a flood over the floor. */
+  async function choose(): Promise<{ setup: WaterSetup; scale: number }> {
+    const chosen = await chooseWater();
+    const sky = splat.file && skyColor(await loadFlat(splat));
+    return sky ? { ...chosen, setup: { ...chosen.setup, sky, outdoors: true } } : chosen;
+  }
+
+  async function chooseWater(): Promise<{ setup: WaterSetup; scale: number }> {
+    const it = body();
+    if (!it) {
+      // An example is no longer itself once another splat was merged into it. A new sky does no harm.
+      const itself = !isTurned(splat) && (!splat.file || splat.work.sky?.applied);
+      const known = itself ? await exampleWater(splat) : null;
+      if (known) return { setup: known, scale: 1 };
+    }
+    shown ??= await showOpen(splat);
+    const { cloud } = shown;
+    if (!it) return { setup: customWaterSetup(splat.name, cloud), scale: 1 };
+    await breathe();
+    const setup = fileWaterSetup(splat.name, cloud, documentOf(shown), own().indexOf(it))!;
+    return { setup, scale: waterScale(scanExtent(cloud)) };
+  }
+
+  /** Starts the water. With `look` the camera stays there. */
+  async function start(look: Look | null): Promise<void> {
+    const mine = ++turns;
+    editing = false;
+    adding = false;
+    note = '';
+    draft = null;
+    say(running || shown ? 'Filling…' : `Loading ${splat.name}…`);
+    await ready;
+    if (!view.device) {
+      // Without compute there is still the splat to look at.
+      shown ??= await showOpen(splat);
+      if (gone || mine !== turns) return;
+      view.open(shown, look);
+      throw new Error('Running water needs WebGPU: Chrome, or Safari 26 and later.');
+    }
+    const { setup, scale } = await choose();
+    if (gone || mine !== turns) return;
+    say('Filling…');
+    await breathe();
+    if (gone || mine !== turns) return;
+    stop();
+    running = new Running(view, view.device, setup, scale, look, () => {
+      if (performance.now() - told > 250) status();
+    });
+    say('');
+  }
+
+  async function edit(): Promise<void> {
+    if (editing) return;
+    const mine = ++turns;
+    if (!shown) say(`Loading ${splat.name}…`);
+    const next = shown ?? (await showOpen(splat));
+    await ready;
+    if (gone || mine !== turns) return;
+    shown = next;
+    const look = stop();
+    editing = true;
+    note = '';
+    adding = own().length === 0;
+    view.show(next.cloud, isOutdoors(next.shape));
+    view.frameScan(next.shape, look.eye, look.target);
+    say('');
+  }
+
+  const needRunning = (): Running => {
+    if (!running) throw new Error('The water is not running');
+    return running;
+  };
+  const point = { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 } as const;
+
+  const commands = pageCommands(
+    host,
+    'water',
+    {
+      ...view.commands(),
+      getState: {
+        about: 'What runs, how high it stands, and the water that was marked',
+        readOnly: true,
+        run: () => ({
+          editing,
+          running: running !== null,
+          paused: running?.paused ?? false,
+          depth: running?.depth ?? null,
+          depths: running?.depths ?? null,
+          sun: running?.sun ?? null,
+          balls: running?.balls ?? 0,
+          status: running?.status() ?? '',
+          selected: body()?.id ?? null,
+          water: structuredClone(own())
+        })
+      },
+      measure: { about: 'Reads the running water back from the graphics card', readOnly: true, run: () => needRunning().measure() },
+      setRunning: {
+        about: 'Level, sun and pause of the running water. Depth is over the floor, in the units of the splat',
+        schema: {
+          type: 'object',
+          properties: { depth: { type: 'number', minimum: 0 }, sun: { type: 'number', minimum: SUN[0], maximum: SUN[1] }, paused: { type: 'boolean' }, stir: { type: 'boolean' } }
+        },
+        run: (a) => {
+          const it = needRunning();
+          if ('depth' in a) it.depth = finite(a.depth, 'depth', 0);
+          if ('sun' in a) it.sun = finite(a.sun, 'sun', ...SUN);
+          if (typeof a.paused === 'boolean') it.paused = a.paused;
+          if (typeof a.stir === 'boolean') it.stirring = a.stir;
+          refresh();
+        }
+      },
+      throwIn: {
+        about: 'Drops a ball in the running water',
+        schema: { type: 'object', properties: { ball: { type: 'string', enum: Object.values(BALLS) } }, required: ['ball'] },
+        run: (a) => {
+          const kind = Object.values(BALLS).find((k) => k === a.ball);
+          if (!kind) throw new Error('Unknown ball');
+          needRunning().drop(kind as BallKind);
+          refresh();
+        }
+      },
+      splash: {
+        about: 'Pushes the water down for a moment',
+        schema: { type: 'object', properties: { x: { type: 'number' }, z: { type: 'number' } } },
+        run: (a) => needRunning().splash(a.x as number | undefined, a.z as number | undefined)
+      },
+      reset: {
+        about: 'Starts the running water over, without balls',
+        run: () => {
+          needRunning().startOver();
+          refresh();
+        }
+      },
+      edit: { about: 'Shows the splat as it was, to mark where its water is', run: edit },
+      run: { about: 'Runs the water that was marked', run: () => start(editing ? view.look() : null) },
+      addWater: {
+        about: 'Finds the water around a point on it, or starts a round pool where there is none',
+        schema: { type: 'object', properties: { at: point }, required: ['at'] },
+        run: async (a) => {
+          const { cloud, shape, solids } = need();
+          const at = point3(a.at);
+          const mine = turns;
+          say('Finding the shore…');
+          await breathe();
+          if (gone || mine !== turns) return null;
+          const { water } = solids.current;
+          const { id, n } = freeId('water', water);
+          const { body: made, found } = startWater(cloud, at, id, `Water ${n}`, shape);
+          waterId = id;
+          adding = false;
+          mark = 'Outline';
+          busy = '';
+          note = found ? '' : `No open water there, so this is a round pool${splat.file && !isTurned(splat) ? '. If the splat leans, undo this and straighten it first' : ''}`;
+          change({ water: [...water, made] });
+          return { id, found };
+        }
+      },
+      selectWater: {
+        about: 'Selects a body of water',
+        schema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
+        run: (a) => {
+          if (!own().some((w) => w.id === a.id)) throw new Error('Unknown water');
+          waterId = String(a.id);
+          adding = false;
+          note = '';
+          refresh();
+        }
+      },
+      setOutline: {
+        about: 'Replaces the outline of the selected water',
+        schema: { type: 'object', properties: { outline: { type: 'array', items: { type: 'array' }, minItems: 3 } }, required: ['outline'] },
+        run: (a) => changeBody(withOutline(needBody(), (a.outline as unknown[]).map(point2), need().shape.long * 0.004))
+      },
+      drawOutline: {
+        about: 'Draws a line over the selected water: across it cuts a part off, along a bank it becomes the new bank',
+        schema: { type: 'object', properties: { stroke: { type: 'array', items: { type: 'array' }, minItems: 2 } }, required: ['stroke'] },
+        run: (a) => {
+          const { long } = need().shape;
+          const it = needBody();
+          const stroke = simplifyLine((a.stroke as unknown[]).map(point2), long * 0.002);
+          changeBody(withOutline(it, drawOnOutline(it.outline, stroke), long * 0.004));
+        }
+      },
+      markSpill: {
+        about: 'Lets the selected water run over its edge between two points on it',
+        schema: { type: 'object', properties: { from: { type: 'array' }, to: { type: 'array' } }, required: ['from', 'to'] },
+        run: (a) => {
+          const { cloud, shape } = need();
+          const it = needBody();
+          const line = outlineBetween(it.outline, point2(a.from), point2(a.to));
+          if (line.length < 2) throw new Error('Click two different spots');
+          note = '';
+          // The ends become points of the outline, so the two stay together.
+          const outline = drawOnOutline(it.outline, line);
+          changeBody(withSpill(cloud, { ...it, outline: outline.length >= 3 ? outline : it.outline }, line, shape));
+        }
+      },
+      markDry: {
+        about: 'Marks a stretch of the spill edge that was dry, as shares of its length. Its stone goes behind the falls',
+        schema: {
+          type: 'object',
+          properties: { from: { type: 'number', minimum: 0, maximum: 1 }, to: { type: 'number', minimum: 0, maximum: 1 } },
+          required: ['from', 'to']
+        },
+        run: (a) => {
+          const it = needBody();
+          if (!it.spill) throw new Error('Mark the spill edge first');
+          const dry: [number, number] = [finite(a.from, 'from', 0, 1), finite(a.to, 'to', 0, 1)];
+          if (dry[1] - dry[0] < 0.01) throw new Error('Click two different spots');
+          changeBody({ ...it, spill: { ...it.spill, dry } });
+        }
+      },
+      markSource: {
+        about: 'Lets more water pour in from a point',
+        schema: { type: 'object', properties: { at: point }, required: ['at'] },
+        run: (a) => {
+          const it = needBody();
+          const [x, y, z] = point3(a.at);
+          const source: Vec3 = [x, Math.max(y, it.level + need().shape.long * 0.02), z];
+          changeBody({ ...it, source });
+        }
+      },
+      removeMark: {
+        about: 'Deletes a mark of the selected water. Without its outline the water is gone',
+        schema: { type: 'object', properties: { mark: { type: 'string', enum: MARKS } }, required: ['mark'] },
+        run: (a) => {
+          const it = { ...needBody() };
+          note = '';
+          if (a.mark === 'Outline') {
+            const water = need().solids.current.water.filter((w) => w.id !== it.id);
+            adding = water.length === 0;
+            return change({ water });
+          }
+          if (a.mark === 'Spill Edge') delete it.spill;
+          else if (a.mark === 'Source') delete it.source;
+          else if (a.mark === 'Dry Patch' && it.spill) it.spill = { line: it.spill.line };
+          changeBody(it);
+        }
+      },
+      setWater: {
+        about: 'Level, flow and clarity of the marked water, and whether the water in the splat stays',
+        schema: {
+          type: 'object',
+          properties: {
+            level: { type: 'number' },
+            flow: { type: 'number', minimum: 0, maximum: 1 },
+            clarity: { type: 'number', minimum: 0, maximum: 1 },
+            scanned: { type: 'string', enum: ['keep', 'remove'] }
+          }
+        },
+        run: (a) => {
+          const it = needBody();
+          changeBody({
+            ...it,
+            level: finite(a.level ?? it.level, 'level', it.floorY),
+            flow: finite(a.flow ?? it.flow, 'flow', 0, 1),
+            clarity: finite(a.clarity ?? it.clarity, 'clarity', 0, 1),
+            scanned: (a.scanned ?? it.scanned) as WaterBodyV1['scanned']
+          });
+        }
+      },
+      setLength: {
+        about: 'Real length of the splat in meters. Waves and falls look right only at the right size',
+        schema: { type: 'object', properties: { meters: { type: 'number', minimum: LENGTH.min, maximum: LENGTH.max } }, required: ['meters'] },
+        run: (a) => change({ metersPerUnit: finite(a.meters, 'length', LENGTH.min * 0.99, LENGTH.max * 1.01) / need().shape.long })
+      },
+      undo: { about: 'Takes the last change back', run: () => travel('undo') },
+      redo: { about: 'Makes it again', run: () => travel('redo') }
+    },
+    fail
+  );
+
+  function travel(way: 'undo' | 'redo'): void {
+    draft = null;
+    note = '';
+    need().solids[way]();
+    adding = own().length === 0;
+    refresh();
+  }
+
+  function run(name: string, args = {}): void {
+    frame.fail('');
+    commands.run(name, args);
+  }
+
+  function press(name: string): void {
+    if (name in BALLS) return run('throwIn', { ball: BALLS[name as keyof typeof BALLS] });
+    if (name.startsWith('water:')) return run('selectWater', { id: name.slice(6) });
+    if ((MARKS as readonly string[]).includes(name)) {
+      note = '';
+      mark = mark === name ? null : (name as Mark);
+      return refresh();
+    }
+    switch (name) {
+      case 'Edit Water':
+        return run('edit');
+      case 'Run Water':
+        return run('run');
+      case 'Stir':
+        return run('setRunning', { stir: !running?.stirring });
+      case 'Pause':
+        return run('setRunning', { paused: !running?.paused });
+      case 'Reset':
+        return run('reset');
+      case 'Add Water':
+        adding = !adding || own().length === 0;
+        note = '';
+        return refresh();
+      case 'Delete Mark':
+        return run('removeMark', { mark: mark ?? 'Outline' });
+      case 'Keep':
+      case 'Remove':
+        return run('setWater', { scanned: name.toLowerCase() });
+      case 'Undo':
+      case 'Redo':
+        return run(name.toLowerCase());
+    }
+  }
+
+  function slide(key: string, value: number, done: boolean): void {
+    if (key === 'sun') return run('setRunning', { sun: value });
+    if (key === 'level' && running) {
+      running.depth = value;
+      frame.slide('level', value, levelText(running));
+      const it = body();
+      // Marked water keeps the level it was given while it ran.
+      if (done && it) changeBody({ ...it, level: it.floorY + value });
+      return;
+    }
+    if (!editing) return;
+    if (key === 'length') {
+      const next = 10 ** value;
+      if (done) return run('setLength', { meters: next });
+      draft = { ...need().solids.current, metersPerUnit: next / need().shape.long };
+      return refresh();
+    }
+    const change = { [key === 'edit-level' ? 'level' : key]: value };
+    if (done) run('setWater', change);
+    else tryBody({ ...needBody(), ...change });
+  }
+
+  const onKey = (e: KeyboardEvent) => {
+    if (!editing || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z') return;
+    e.preventDefault();
+    run(e.shiftKey ? 'redo' : 'undo');
+  };
+  addEventListener('keydown', onKey);
+
+  const ready = view.start();
+  refresh();
+  start(host.look).catch(fail);
+
+  return {
+    canvas: () => frame.canvas,
+    recording: (on) => {
+      view.filming = on;
+    },
+    look: () => running?.look() ?? view.look(),
+    tryTurn: (by) => {
+      if (!running) view.tryTurn(by);
+    },
+    unmount() {
+      gone = true;
+      turns++;
+      commands.unregister();
+      removeEventListener('keydown', onKey);
+      running?.stop();
+      marks.dispose();
+      void ready.then(() => view.dispose(), () => {});
+      root.replaceChildren();
+    }
+  };
+}

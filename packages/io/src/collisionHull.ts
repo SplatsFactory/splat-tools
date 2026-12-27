@@ -39,6 +39,8 @@ export interface SplatCollisionHullOptions {
   minComponentVertices?: number;
   /** Optional XZ radial cap around origin (meters) to ignore distant clutter. */
   maxRadiusXZ?: number;
+  /** Ignore everything outside this box, so stray splats far away do not cost detail. */
+  bounds?: Bounds3;
   /** Maximum total voxels before coarsening voxelSize (default 450_000). */
   maxVoxels?: number;
 }
@@ -71,7 +73,7 @@ export function extractSplatCollisionHull(
 ): ExtractedCollisionHull {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
-  const voxelSize = Math.max(0.02, options.voxelSize ?? 0.065);
+  const voxelSize = Math.max(options.bounds ? 1e-4 : 0.02, options.voxelSize ?? 0.065);
   const minY = options.minY ?? 0.09;
   const minOpacity = options.minOpacity ?? 0.22;
   const densityGain = options.densityGain ?? 1.35;
@@ -84,6 +86,12 @@ export function extractSplatCollisionHull(
   const maxVoxels = Math.max(8_000, options.maxVoxels ?? 450_000);
 
   const { count, positions: sPos, scales: sScales, opacities: sOp } = cloud;
+  const { min: lo, max: hi } = options.bounds ?? { min: [-Infinity, -Infinity, -Infinity], max: [Infinity, Infinity, Infinity] };
+  const outside = (x: number, y: number, z: number) =>
+    y < minY ||
+    x * x + z * z > maxRadiusSq ||
+    x < lo[0] || y < lo[1] || z < lo[2] ||
+    x > hi[0] || y > hi[1] || z > hi[2];
 
   let minX = Infinity;
   let maxX = -Infinity;
@@ -100,8 +108,7 @@ export function extractSplatCollisionHull(
     const x = sPos[i3];
     const y = sPos[i3 + 1];
     const z = sPos[i3 + 2];
-    if (y < minY) continue;
-    if (x * x + z * z > maxRadiusSq) continue;
+    if (outside(x, y, z)) continue;
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
 
     kept++;
@@ -152,7 +159,7 @@ export function extractSplatCollisionHull(
     const x = sPos[i3];
     const y = sPos[i3 + 1];
     const z = sPos[i3 + 2];
-    if (y < minY || x * x + z * z > maxRadiusSq) continue;
+    if (outside(x, y, z)) continue;
 
     const gx = (x - minX) * invH;
     const gy = (y - minYBound) * invH;

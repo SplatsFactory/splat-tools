@@ -1,0 +1,12 @@
+/* Water: only what the shared look (@splat-tools/ui) does not have. */
+.ui-view > .wt-marks {
+  pointer-events: none;
+}
+.wt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.wt-list:empty {
+  display: none;
+}

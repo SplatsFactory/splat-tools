@@ -9,11 +9,8 @@ import {
 
 export type FlightPresetId = 'orbit' | 'figure8' | 'lowpass';
 
-/**
- * Build a closed-loop preset waypoint array for camera flight around a Cirrus SR-22.
- * Radius is approximate (meters) around [0, 0]; lowpass sweeps closer to the wing/fuselage side.
- */
-export function buildPresetPoints(preset: FlightPresetId, radius = 4.2): Vec2[] {
+/** A closed loop around a spot, about `radius` away from it. A low pass comes closer at the sides. */
+export function buildPresetPoints(preset: FlightPresetId, radius = 4.2, [cx, cz]: Vec2 = [0, 0]): Vec2[] {
   const r = Math.max(0.1, radius);
   const count = preset === 'lowpass' ? 16 : 24;
   const points: Vec2[] = [];
@@ -48,7 +45,7 @@ export function buildPresetPoints(preset: FlightPresetId, radius = 4.2): Vec2[] 
       }
     }
 
-    points.push([x, z]);
+    points.push([cx + x, cz + z]);
   }
 
   // Ensure >= 8 points
@@ -266,7 +263,7 @@ export function evaluateCameraPose(
 }
 
 /** Linear interpolation over a scalar profile (array of [s, value] pairs). */
-function interpolateProfile(profile: Array<[number, number]>, s: number): number {
+export function interpolateProfile(profile: Array<[number, number]>, s: number): number {
   if (profile.length === 0) return 0;
   if (s <= profile[0][0]) return profile[0][1];
   if (s >= profile[profile.length - 1][0]) return profile[profile.length - 1][1];

@@ -1,5 +1,6 @@
-import type { AlignmentMode, ToolCommandRegistry } from '@splat-tools/contracts';
-import { applySim3, byteSourceFromBlob } from '@splat-tools/io';
+import type { AlignmentMode } from '@splat-tools/contracts';
+import { applySim3, byteSourceFromBlob, turnPoint, withoutSky } from '@splat-tools/io';
+import type { OpenSplat, Page, ToolHost } from '@splat-tools/ui';
 import {
   CanvasPreviewViewer,
   createPlayCanvasSplatViewer,
@@ -14,14 +15,6 @@ import { createMergeCommandRegistry, type MergeViewerInfo } from './commands';
 import { createMergeController, type MergeSide, type MergeSnapshot } from './controller';
 import '@splat-tools/ui';
 import './merge.css';
-
-export interface MergeHostContext {
-  getTrayFiles(): readonly File[];
-  addTrayFile(file: File): void;
-  /** File the user sent here from the File Tray's "Open in"; consumed once. */
-  takeHandoff?(): File | undefined;
-  registerToolCommands(toolId: string, registry: ToolCommandRegistry): () => void;
-}
 
 const TARGET_TINT: [number, number, number] = [0.05, 0.88, 1.0];
 const SOURCE_TINT: [number, number, number] = [0.98, 0.16, 0.84];
@@ -47,7 +40,12 @@ const SHORT_KIND: Record<string, string> = {
   plane: 'plane'
 };
 
-export function mountMergeTool(container: HTMLElement, host: MergeHostContext): () => void {
+/** The splat as a PLY file, without a sky: that would end up between the two. */
+const asPly = async (splat: OpenSplat): Promise<File> =>
+  splat.work.sky?.applied?.source ?? withoutSky(await (await import('../../play/src/splat/openSplat')).plyOf(splat));
+
+/** Lines up two splats of one place and makes them one. The open splat is the target. */
+export function mountMerge(container: HTMLElement, host: ToolHost): Page {
   const controller = createMergeController();
   let disposed = false;
   let overlayTint = true;
@@ -95,7 +93,7 @@ export function mountMergeTool(container: HTMLElement, host: MergeHostContext): 
               <input type="range" min="0.15" max="1" step="0.05" value="0.88" data-source-opacity />
             </label>
             <button type="button" data-frame="primary">Frame</button>
-            <label class="btn" data-pick-ctrl>Load .ply<input type="file" accept=".ply" data-load="target" /></label>
+            <label class="btn" data-pick-ctrl>Open<input type="file" accept=".ply,.splat" data-load="target" /></label>
           </div>
         </div>
 
@@ -111,7 +109,7 @@ export function mountMergeTool(container: HTMLElement, host: MergeHostContext): 
               <span class="viewport-badge" data-badge="source">Init…</span>
             </span>
             <button type="button" data-frame="source">Frame</button>
-            <label class="btn">Load .ply<input type="file" accept=".ply" data-load="source" /></label>
+            <label class="btn">Open<input type="file" accept=".ply,.splat" data-load="source" /></label>
           </div>
         </div>
       </section>
@@ -153,7 +151,7 @@ export function mountMergeTool(container: HTMLElement, host: MergeHostContext): 
           <button type="button" data-action="refine-icp" disabled>ICP Refine</button>
           <button type="button" data-action="toggle-transform" disabled>Use Coarse Sim3</button>
         </div>
-        <button type="button" class="primary tray-io" data-action="export-ply" title="Save merged .ply to the File Tray and download" disabled>Export Merged .PLY</button>
+        <button type="button" class="primary" data-action="export-ply" title="Opens the merged splat and downloads it" disabled>Export Merged .PLY</button>
         <button type="button" data-action="export-session" disabled>Export Session .JSON</button>
         <div class="progress-track hidden" data-progress-wrap><div class="progress-bar" data-progress></div></div>
       </aside>
@@ -519,12 +517,21 @@ export function mountMergeTool(container: HTMLElement, host: MergeHostContext): 
 
   const unsubState = controller.subscribe(renderUi);
 
-  const loadFileForSide = async (side: MergeSide, file: File) => {
-    host.addTrayFile(file);
+  const load = async (side: MergeSide, splat: OpenSplat) => {
+    if (side === 'target') upSign = turnPoint(splat.turn, [0, 1, 0])[1] < 0 ? -1 : 1;
+    const file = await asPly(splat);
+    if (disposed) return;
     await controller.loadSplat(side, file.name, byteSourceFromBlob(file));
     if (side === 'target') primaryViewer?.frameScene();
     else sourceViewer?.frameScene();
   };
+  /** The target is the splat that is open, so opening one there opens it for every page. */
+  const loadFileForSide = async (side: MergeSide, file: File) => {
+    if (side === 'target') return host.open(file);
+    await load(side, { id: 'file', name: file.name, file, usual: [0, 0, 0, 1], turn: [0, 0, 0, 1], work: {} });
+  };
+  /** The merged splat is open now, but what it was made of stays on the page. */
+  let merged = false;
 
   const onClick = async (e: Event) => {
     const targetEl = e.target as HTMLElement;
@@ -611,7 +618,10 @@ export function mountMergeTool(container: HTMLElement, host: MergeHostContext): 
       }
       const blob = new Blob(parts, { type: 'application/octet-stream' });
       const mergedFile = new File([blob], 'merged-splat.ply', { type: 'application/octet-stream' });
-      host.addTrayFile(mergedFile);
+      merged = true;
+      delete host.splat?.work.sky?.applied;
+      host.open(mergedFile, true);
+      merged = false;
       triggerDownload('merged-splat.ply', blob);
       setTimeout(() => wrap.classList.add('hidden'), 800);
     }
@@ -661,7 +671,7 @@ export function mountMergeTool(container: HTMLElement, host: MergeHostContext): 
     e.preventDefault();
     e.stopPropagation();
     card.classList.remove('drag-over');
-    const file = Array.from(e.dataTransfer?.files ?? []).find(f => f.name.toLowerCase().endsWith('.ply'));
+    const file = Array.from(e.dataTransfer?.files ?? []).find(f => /\.(ply|splat)$/i.test(f.name));
     if (!file) return;
     await loadFileForSide(card.dataset.dropSide as MergeSide, file);
   };
@@ -703,43 +713,42 @@ export function mountMergeTool(container: HTMLElement, host: MergeHostContext): 
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('resize', onResize);
 
-  // File Tray "Open in Merge" with a session: replay it. A handed-off .ply is already first in the tray.
-  const handoff = host.takeHandoff?.();
-  if (handoff && /\.json$/i.test(handoff.name)) {
-    void handoff.text().then(text => {
-      if (!disposed) controller.importSessionJson(text);
-    });
-  }
-
-  // Auto-bind first 2 PLY files from the Hub's shared File Tray if present
-  const trayPlys = host.getTrayFiles().filter(f => f.name.toLowerCase().endsWith('.ply'));
-  if (trayPlys[0]) {
-    void controller.loadSplat('target', trayPlys[0].name, byteSourceFromBlob(trayPlys[0]));
-  }
-  if (trayPlys[1]) {
-    void controller.loadSplat('source', trayPlys[1].name, byteSourceFromBlob(trayPlys[1]));
-  }
+  if (host.splat) void load('target', host.splat);
 
   renderUi(controller.getSnapshot());
   void initViewers();
 
-  return () => {
-    disposed = true;
-    container.removeEventListener('click', onClick);
-    container.removeEventListener('input', onInput);
-    container.removeEventListener('change', onChange);
-    container.removeEventListener('dragover', onDragOver);
-    container.removeEventListener('dragleave', onDragLeave);
-    container.removeEventListener('drop', onDrop);
-    window.removeEventListener('keydown', onKeyDown);
-    window.removeEventListener('resize', onResize);
-    unsubPickPrimary?.();
-    unsubPickSource?.();
-    unsubState();
-    unregisterCommands();
-    primaryViewer?.dispose();
-    sourceViewer?.dispose();
-    primaryViewer = null;
-    sourceViewer = null;
+  return {
+    canvas: () => primaryCanvas,
+    recording: (on) => primaryViewer?.setFilming?.(on),
+    changed() {
+      if (!merged && host.splat) void load('target', host.splat);
+      return true;
+    },
+    dropped([target, source]) {
+      if (!source) return false;
+      host.open(target);
+      void loadFileForSide('source', source);
+      return true;
+    },
+    unmount() {
+      disposed = true;
+      container.removeEventListener('click', onClick);
+      container.removeEventListener('input', onInput);
+      container.removeEventListener('change', onChange);
+      container.removeEventListener('dragover', onDragOver);
+      container.removeEventListener('dragleave', onDragLeave);
+      container.removeEventListener('drop', onDrop);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onResize);
+      unsubPickPrimary?.();
+      unsubPickSource?.();
+      unsubState();
+      unregisterCommands();
+      primaryViewer?.dispose();
+      sourceViewer?.dispose();
+      primaryViewer = null;
+      sourceViewer = null;
+    }
   };
 }

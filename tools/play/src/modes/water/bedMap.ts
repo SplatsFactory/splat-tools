@@ -27,6 +27,8 @@ export interface BedMap {
   readonly rim: Float32Array;
   /** 1 where water leaves for good, such as below a dam. */
   readonly sink?: Uint8Array;
+  /** Distance past the edge that water falls from, negative behind it. Water is drawn up to 0. */
+  readonly past?: Float32Array;
   /**
    * On sloping ground, where water arrives and leaves. Above 0: this cell's share of the inflow, per
    * square meter. Below 0: the share of its depth that soaks away per second.

@@ -11,7 +11,8 @@ import {
   WATER_MOVE_WGSL,
   WATER_PARAMS_BYTES,
   WATER_PUBLISH_WGSL,
-  WATER_STEP_WGSL
+  WATER_STEP_WGSL,
+  WAVE_HEAP
 } from './waterWgsl';
 
 export type BallKind = 'beach' | 'buoy' | 'steel';
@@ -28,12 +29,23 @@ const WAVE_LAYER = 0.16;
 export const GRAVITY = 9.81;
 const MAX_SUBSTEPS = 8;
 
-/** Substeps needed so the fastest wave crosses less than a cell in each one. */
-export function substepsFor(seconds: number, cell: number, pouring = false, gravity = GRAVITY): number {
-  // Water heaped up under the hose moves in a thicker, faster layer.
-  const speed = Math.sqrt(gravity * (pouring ? WAVE_LAYER + 0.15 : WAVE_LAYER)) + (pouring ? 1.2 : 0.6);
-  return Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil((seconds * speed * Math.SQRT2 * 1.15) / cell)));
+/** Cells the fastest wave crosses in a second, with some room to spare. */
+function pace(cell: number, heaped: boolean, gravity: number): number {
+  // Water that a hose or a ball heaps up moves in a thicker, faster layer.
+  const speed = Math.sqrt(gravity * (heaped ? WAVE_LAYER + WAVE_HEAP : WAVE_LAYER)) + (heaped ? 1.2 : 0.6);
+  return (speed * Math.SQRT2 * 1.15) / cell;
 }
+
+/** Substeps needed so the fastest wave crosses less than a cell in each one. */
+export function substepsFor(seconds: number, cell: number, heaped = false, gravity = GRAVITY): number {
+  return Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(seconds * pace(cell, heaped, gravity))));
+}
+
+/** The most time one frame can move water by. Past it waves would skip cells and shoot up. */
+export const longestFrame = (cell: number, heaped = false, gravity = GRAVITY): number => MAX_SUBSTEPS / pace(cell, heaped, gravity);
+
+/** The smallest cells that keep up with the clock at 30 frames a second. */
+export const smallestCell = (gravity: number): number => pace(1, true, gravity) / (30 * MAX_SUBSTEPS);
 
 export interface WaterSimOptions {
   /** Texels along the longer side of the caustics map. */
@@ -290,11 +302,13 @@ export class WaterSim {
     this.device.queue.writeBuffer(this.depth[this.front], 0, depth);
   }
 
-  /** Encodes one frame. `seconds` of 0 redraws the maps without moving anything. */
-  encode(encoder: GPUCommandEncoder, seconds: number, timing?: GPUComputePassTimestampWrites): void {
+  /** Encodes one frame. `wanted` seconds of 0 redraws the maps without moving anything. */
+  encode(encoder: GPUCommandEncoder, wanted: number, timing?: GPUComputePassTimestampWrites): void {
     if (this.disposed) return;
     const { nx, nz, x0, z0, dx, floorY } = this.bed;
-    const substeps = seconds > 0 ? substepsFor(seconds, dx, this.hoseRate > 0, this.gravity) : 0;
+    const heaped = this.hoseRate > 0 || this.ballCount > 0;
+    const seconds = Math.min(wanted, longestFrame(dx, heaped, this.gravity));
+    const substeps = seconds > 0 ? substepsFor(seconds, dx, heaped, this.gravity) : 0;
     const u = this.paramsU32;
     const f = this.paramsF32;
     u.set([nx, nz, this.ballCount, 0], 0);

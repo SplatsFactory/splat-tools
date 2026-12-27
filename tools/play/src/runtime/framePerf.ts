@@ -149,9 +149,3 @@ export class FramePerf {
 function fmt(ms: number): string {
   return ms >= 100 ? ms.toFixed(0) : ms.toFixed(1);
 }
-
-/** True when the page URL asks for the timing readout (`?perf=1`). */
-export function isPerfRequested(search?: string): boolean {
-  const qs = search ?? (typeof window !== 'undefined' ? window.location.search : '');
-  return new URLSearchParams(qs).get('perf') === '1';
-}

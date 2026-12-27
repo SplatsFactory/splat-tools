@@ -200,7 +200,7 @@ export class CanvasPreviewViewer implements SplatViewerAdapter {
       ctx.fillStyle = 'rgba(148, 163, 184, 0.65)';
       ctx.font = '13px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('Drop a .ply / .sog or load synthetic pair', w / 2, h / 2);
+      ctx.fillText('Drop a .ply or load synthetic pair', w / 2, h / 2);
       this.projectedPoints = [];
       return;
     }

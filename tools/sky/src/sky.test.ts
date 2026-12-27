@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeFixSky, bakeFixSkyBlob, byteSourceFromUint8Array } from '@splat-tools/io';
+import { analyzeFixSky, bakeFixSkyBlob, byteSourceFromUint8Array, skyCloud } from '@splat-tools/io';
 import { parsePlySplat } from '../../play/src/splat/loaders';
 import { buildFixSkyDemoPly } from './demoScene';
+import { markSplats, withoutSplats } from './dropped';
 
-describe('tools/sky — demo scene & large-scale PLY preview decoding', () => {
+describe('the sky of a splat', () => {
   it('analyzes demo scene with 0 pruned when OFF and exact 2 isolated floaters when ON (protecting ridge)', async () => {
     const demoBytes = buildFixSkyDemoPly();
     const source = byteSourceFromUint8Array(demoBytes);
@@ -22,34 +23,41 @@ describe('tools/sky — demo scene & large-scale PLY preview decoding', () => {
     expect(withPrune.analysis.prunedCandidateCount).toBe(2);
   });
 
-  it('keeps default 2.0 maxScale clamp unchanged for /play while allowing opt-in maxScale for large-radius sky shells', async () => {
-    const demoBytes = buildFixSkyDemoPly();
-    const { blob, summary } = await bakeFixSkyBlob(new Blob([demoBytes as BlobPart]), {
+  it('keeps the sky apart from the place, at its full size', async () => {
+    const { blob, summary } = await bakeFixSkyBlob(new Blob([buildFixSkyDemoPly() as BlobPart]), {
       shellSplatCount: 512,
       radiusMultiplier: 8,
       pruneSkyFloaters: false
     });
-    expect(summary.analysis.shellSigma).toBeGreaterThan(20);
-    expect(summary.reusedSourceSlices).toBe(true);
+    const { shellSigma, shellRadius } = summary.analysis;
+    expect(shellSigma).toBeGreaterThan(20);
 
-    const buf = await blob.arrayBuffer();
-    const shellIdx = summary.retainedParentVertexCount * 3;
+    const place = parsePlySplat(await blob.arrayBuffer(), 'fix-sky.ply');
+    expect(place.count).toBe(summary.retainedParentVertexCount);
+    expect(place.bounds.radius).toBeLessThan(shellRadius / 2);
+    expect(place.sky?.count).toBe(512);
+    expect(place.sky?.scales[0]).toBeCloseTo(shellSigma, 2);
+    expect(place.sky?.scales[2]).toBeCloseTo(shellSigma * 0.02, 2);
+  });
 
-    // Default behavior (no maxScale option) stays clamped at 2.0 so /play & physics are unaffected
-    const defaultParsed = parsePlySplat(buf, 'table-rock-demo-fix-sky.ply', { normalize: false, flipY: false });
-    expect(defaultParsed.count).toBe(summary.outputVertexCount);
-    expect(defaultParsed.scales[shellIdx]).toBe(2.0);
-    expect(defaultParsed.scales[shellIdx + 1]).toBe(2.0);
+  it('shows the sky it will bake', async () => {
+    const bytes = buildFixSkyDemoPly();
+    const { analysis, config } = await analyzeFixSky(byteSourceFromUint8Array(bytes), { shellSplatCount: 256 });
+    const shown = skyCloud(analysis, config);
+    const { blob } = await bakeFixSkyBlob(new Blob([bytes as BlobPart]), config);
+    const { sky } = parsePlySplat(await blob.arrayBuffer(), 'fix-sky.ply');
+    for (const key of ['positions', 'scales', 'rotations', 'colors', 'opacities'] as const)
+      sky![key].forEach((v, i) => i % 7 || expect(v).toBeCloseTo(shown[key][i], 3));
+  });
 
-    // Opt-in maxScale decodes large sky-shell sigma > 20 without 2.0 clamp distortion
-    const optInParsed = parsePlySplat(buf, 'table-rock-demo-fix-sky.ply', {
-      normalize: false,
-      flipY: false,
-      maxScale: 1000
-    });
-    expect(optInParsed.count).toBe(summary.outputVertexCount);
-    expect(optInParsed.scales[shellIdx]).toBeCloseTo(summary.analysis.shellSigma, 2);
-    expect(optInParsed.scales[shellIdx + 1]).toBeCloseTo(summary.analysis.shellSigma, 2);
-    expect(optInParsed.scales[shellIdx + 2]).toBeCloseTo(summary.analysis.shellSigma * 0.02, 2);
+  it('marks the floaters, and leaves them out', () => {
+    const place = parsePlySplat(buildFixSkyDemoPly().slice().buffer as ArrayBuffer, 'demo.ply');
+    const dropped = new Uint8Array(place.count);
+    dropped[1] = 1;
+    expect([...markSplats(place, dropped).colors.slice(3, 6)].map((v) => +v.toFixed(2))).toEqual([1, 0.12, 0.2]);
+    const rest = withoutSplats(place, dropped);
+    expect(rest.count).toBe(place.count - 1);
+    expect([...rest.positions.slice(0, 6)]).toEqual([...place.positions.slice(0, 3), ...place.positions.slice(6, 9)]);
+    expect(rest.rotations.length).toBe(rest.count * 4);
   });
 });

@@ -1,87 +1,54 @@
+import type { Args, Look, OpenSplat } from '@splat-tools/ui';
 import type { PlayRuntime } from './playRuntime';
 
-export type PlayModeId = 'stage' | 'cloth' | 'tet' | 'water';
-
-export interface PlayModeDescriptor {
-  readonly id: PlayModeId;
-  readonly label: string;
-}
-
-export const PLAY_MODES: readonly PlayModeDescriptor[] = [
-  { id: 'stage', label: 'Stage' },
-  { id: 'cloth', label: 'Cloth' },
-  { id: 'tet', label: 'Squish' },
-  { id: 'water', label: 'Water' }
-] as const;
-
-export function normalizePlayModeId(raw: string | null | undefined): PlayModeId | null {
-  if (!raw) return null;
-  const key = raw.trim().toLowerCase();
-  if (key === 'stage') return 'stage';
-  if (key === 'cloth') return 'cloth';
-  if (key === 'tet' || key === 'squish') return 'tet';
-  if (key === 'water') return 'water';
-  return null;
-}
+/** `drop` puts fabric on the open splat, `hang` hangs a cloth in a studio, `squish` makes the splat soft. */
+export type PlayModeId = 'drop' | 'hang' | 'squish';
 
 export interface PlayModeHost {
   readonly runtime: PlayRuntime;
-  readonly hudContainer: HTMLElement;
-  /** Returns true once this mode mount has been superseded by a newer switch or teardown. */
+  readonly splat: OpenSplat;
+  /** Where the camera stood on the page before. */
+  readonly look: Look | null;
+  /** True once something else was started or the page was left. */
   isCancelled(): boolean;
-  setStatus(text: string): void;
-  getTrayFiles(): readonly File[];
-  addTrayFile(file: File): void;
-  refreshTrayButton(): void;
+  /** Tells what is being loaded or made. */
+  say(text: string): void;
+  /** `getState()` has something new to show. */
+  changed(): void;
 }
 
-/**
- * Narrow lifecycle contract implemented by every lazy-loaded `/play` physics mode
- * (`stage`, `cloth`, `tet`, `water`). All modes share one `PlayRuntime` (`WebGPURenderer`,
- * `GPUDevice`, `OrbitControls`, CSP-safe `.nedw` weights, and Safari atomic-CAS shim).
- */
+/** One thing to play with. It draws and moves; the page around it has the buttons. */
 export interface PlayModeController {
   readonly modeId: PlayModeId;
-  readonly label: string;
-  /** Advance mode physics and encode GPU compute passes before `renderer.render()`. */
+  /** Moves everything on and encodes GPU work, right before the frame is drawn. */
   stepFrame(dt: number, viewportWidth: number, viewportHeight: number): void;
-  /** Import a local `.ply` or `.splat` file into the active mode. */
-  loadSplatFile(file: File): Promise<void>;
-  /** Status bar metadata segments (joined with ` · ` alongside live FPS). */
-  getStatusParts(): string[];
-  /** Mode-specific state snapshot merged into `window.splatTools.play.getState()`. */
-  getState(): Record<string, unknown>;
-  /** Slug used when naming exported artifacts such as WebM recordings. */
-  getSceneSlug(): string;
-  /** Toggle simulation pause state. */
-  setPaused(paused: boolean): boolean;
-  /** Read non-blocking GPU-reduced NeDO telemetry and solver diagnostics. */
-  readTelemetry(): Promise<{ bodies: unknown[]; diagnostics: unknown | null }>;
-  /** Dispatch a mode-specific command from `window.splatTools.play`. */
-  runCommand?(name: string, args?: Record<string, unknown>): unknown | Promise<unknown>;
-  /** Optional viewport resize callback. */
-  onResize?(width: number, height: number): void;
-  /** Optional notification when the shared File Tray changes. */
-  onTrayUpdated?(): void;
-  /** Deterministic teardown: detach scene nodes, listeners, GPU buffers, and NeDO world. */
+  /** What the panel shows, and more for scripts. Always has `paused`. */
+  getState(): Readonly<Record<string, unknown>>;
+  /** Does one of the page's commands. Throws when it can't. */
+  run(command: string, args: Args): unknown;
+  setPaused(paused: boolean): void;
+  /** Back to how it started. */
+  reset(): void;
+  /** Where the camera stands, seen in the splat's own size. Null when the splat is not shown in its place. */
+  look(): Look | null;
+  /** Where everything is, read back from the GPU. */
+  readTelemetry(): Promise<{ bodies: unknown[]; diagnostics: unknown }>;
   dispose(): void;
 }
 
 export type PlayModeLoader = (host: PlayModeHost) => Promise<PlayModeController>;
 
-export function createCancelledController(modeId: PlayModeId, label: string): PlayModeController {
+/** What a mode hands back when it was no longer wanted by the time it had loaded. */
+export function createCancelledController(modeId: PlayModeId): PlayModeController {
   return {
     modeId,
-    label,
     stepFrame() {},
-    async loadSplatFile() {},
-    getStatusParts: () => [label],
-    getState: () => ({ cancelled: true }),
-    getSceneSlug: () => modeId,
-    setPaused: () => false,
-    async readTelemetry() {
-      return { bodies: [], diagnostics: null };
-    },
+    getState: () => ({ paused: false, cancelled: true }),
+    run() {},
+    setPaused() {},
+    reset() {},
+    look: () => null,
+    readTelemetry: async () => ({ bodies: [], diagnostics: null }),
     dispose() {}
   };
 }

@@ -13,7 +13,6 @@ export default defineConfig({
       '@splat-tools/ui': resolve(root, 'packages/ui/src/index.ts'),
       '@splat-tools/merge': resolve(root, 'tools/merge/src/index.ts'),
       '@splat-tools/flight': resolve(root, 'tools/flight/src/index.ts'),
-      '@splat-tools/inspect': resolve(root, 'tools/inspect/src/index.ts'),
       '@splat-tools/play': resolve(root, 'tools/play/src/index.ts')
     }
   },
@@ -25,24 +24,23 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('vite/preload-helper')) return 'preload';
+          // Reading a splat takes no 3D engine, so Save and the splat menu load without one.
+          if (/\/tools\/play\/src\/splat\/(loaders|demoScenes|proceduralStage|types|openSplat|work|thin)\./.test(id)) return 'splat-data';
           if (id.includes('/tools/play/src/splat/')) return 'splat-gpu';
           if (id.includes('/tools/play/src/stage/manualPanes')) return 'pane-geometry';
           if (id.includes('/tools/play/src/modes/cloth/')) return 'mode-cloth';
           if (id.includes('/tools/play/src/modes/tet/')) return 'mode-tet';
           if (id.includes('/tools/play/src/modes/water/')) return 'mode-water';
-          if (id.includes('/tools/play/src/modes/stageMode') ||
-              /\/tools\/play\/src\/stage\/(NedoDynamicStage|ProxyColliderSystem)/.test(id)) return 'mode-stage';
+          if (id.includes('/tools/play/src/modes/dropMode') ||
+              /\/tools\/play\/src\/stage\/(NedoDynamicStage|ProxyColliderSystem)/.test(id)) return 'mode-drop';
           if (id.includes('/tools/play/')) return 'tool-play';
           if (id.includes('/node_modules/nedo-web-sim/')) return 'vendor-nedo';
           if (id.includes('/node_modules/three/')) return 'vendor-three';
           if (id.includes('/node_modules/playcanvas/')) return 'vendor-playcanvas';
-          if (id.includes('/tools/merge/')) return 'tool-merge';
-          if (id.includes('/tools/flight/')) return 'tool-flight';
-          if (id.includes('/tools/inspect/')) return 'tool-inspect';
-          if (id.includes('/tools/sky/')) return 'tool-sky';
-          if (id.includes('/tools/colliders/')) return 'tool-colliders';
+          const tool = /\/tools\/(merge|sky|collision|water|flight)\//.exec(id);
+          if (tool) return `tool-${tool[1]}`;
           if (id.includes('/packages/ui/')) return 'ui-chrome';
-          if (id.includes('/apps/hub/src/tray')) return 'tray-panel';
+          if (/\/apps\/hub\/src\/(popover|files|menus)/.test(id)) return 'hub-menus';
           if (id.includes('/packages/viewer/')) return 'pkg-viewer';
           if (id.includes('/packages/io/')) return 'pkg-io';
           if (id.includes('/packages/contracts/')) return 'pkg-contracts';

@@ -5,27 +5,22 @@ import {
   createThreeBinding,
   type ThreeBinding
 } from 'nedo-web-sim/three';
-import {
-  createCancelledController,
-  type PlayModeController,
-  type PlayModeHost
-} from '../../runtime/modeTypes';
-import { getDemoFile } from '../../splat/demoScenes';
-import { parseSplatFile } from '../../splat/loaders';
+import { finite } from '@splat-tools/ui';
+import { createCancelledController, type PlayModeController, type PlayModeHost } from '../../runtime/modeTypes';
+import { loadSplat } from '../../splat/openSplat';
 import type {
   SplatTetBinding,
   TetCageData,
   TetMaterialPresetId,
-  TetObjectId,
   TetProceduralSplatId,
   TetSplatCloud
 } from './types';
-import { TET_MATERIAL_PRESETS, TET_MATERIAL_PRESET_ORDER } from './presets';
+import { TET_MATERIAL_PRESETS } from './presets';
 import { buildTetCageForCloud } from './tetCage';
 import { embedSplatsInTetCage } from './barycentricEmbed';
 import { createProceduralTetSplat, normalizeTetSplatCloud } from './proceduralSplats';
 import { FloorShadow, sampleSplats } from './floorShadow';
-import { liftObject, turnCloud, type LiftedObject, type RawCloud } from './liftObject';
+import { liftObject, type LiftedObject } from './liftObject';
 import { SoftBodyGrabController } from './grabController';
 import { createStudio, paint } from './studio';
 import {
@@ -50,55 +45,32 @@ const FIXED_DT = 1 / 300;
 const MAX_SUBSTEPS = 5;
 const DROP_HEIGHT_BASE = 0.52;
 
-const OBJECT_LABELS: Record<TetObjectId, string> = {
-  'teddy-bear': 'Teddy Bear',
-  'sr-22': 'SR-22',
-  'gummy-bear': 'Gummy Bear',
-  'jelly-torus': 'Jelly Torus',
-  'marbled-orb': 'Marbled Orb',
-  'layered-cube': 'Layered Cube'
-};
-
-/** Scans served from the demo folder, and what each feels like. */
-const SCANS: Partial<Record<TetObjectId, { file: string; material: TetMaterialPresetId }>> = {
-  'teddy-bear': { file: 'teddy-bear.splat', material: 'plush' },
-  'sr-22': { file: 'sr-22.splat', material: 'jelly' }
-};
+/** What the examples feel like. */
+const FEEL: Readonly<Record<string, TetMaterialPresetId>> = { bear: 'plush' };
 
 /** Cage cells along the longest side. More cells bend in smaller places and cost more to simulate. */
 const DRAWN_CAGE = 5;
 const SCAN_CAGE = 11;
-const MAX_CAGE = 14;
+export const CAGE = { min: 3, max: 14 } as const;
 
 const SCAN_BACKDROP = 0x0b0d13;
 
-/** Half a turn around the left-right axis: many scan files are stored upside down. */
-const HALF_TURN = [1, 0, 0, 0] as const;
+/** The shapes that are drawn on the spot. */
+export const DRAWN = ['gummy-bear', 'jelly-torus', 'marbled-orb', 'layered-cube'] as const satisfies readonly TetProceduralSplatId[];
 
-/** A scan being squished, kept as read so its settings can change without opening it again. */
-interface OpenScan {
-  readonly raw: RawCloud;
-  readonly name: string;
-  /** Keep the main object only, or everything in the file. */
-  objectOnly: boolean;
-  flipped: boolean;
-  /** The main object, once it has been lifted out: that takes seconds for a big scan. */
-  lifted?: LiftedObject;
-}
-
-const lift = (scan: OpenScan): LiftedObject => (scan.lifted ??= liftObject(scan.raw));
-
-export async function createTetMode(host: PlayModeHost): Promise<PlayModeController> {
-  const { runtime, hudContainer } = host;
+/** Makes the open splat, or a drawn shape, soft. */
+export async function createSquishMode(host: PlayModeHost): Promise<PlayModeController> {
+  const { runtime, splat } = host;
   const { scene, camera, orbit, renderer, device, canvas, weightsAsset } = runtime;
   if (!device) {
-    throw new Error('Squish mode requires WebGPU compute.');
+    throw new Error('Squish needs WebGPU, which this browser does not have.');
   }
 
-  host.setStatus('Initializing NeDO Soft-Body solver…');
+  host.say(`Loading ${splat.name}…`);
   const isMobile = runtime.gpuProfile === 'mobile';
   // Loaded before anything is on screen, so leaving Squish meanwhile can't disturb the next mode.
-  const firstObject = getDemoFile(SCANS['teddy-bear']!.file);
+  const loading = loadSplat(splat);
+  loading.catch(() => {});
   const world: World = await createWorld({
     device,
     weights: weightsAsset.bytes,
@@ -121,10 +93,20 @@ export async function createTetMode(host: PlayModeHost): Promise<PlayModeControl
   if (isMobile) {
     await world.warmPipelines(['tet']);
   }
-  await firstObject;
+  const raw = await loading.catch((error) => {
+    world.dispose();
+    throw error;
+  });
+  let lifted: LiftedObject | null = null;
+  // The bear has nothing around it.
+  if (splat.id !== 'bear' && !host.isCancelled()) {
+    host.say('Picking out the main object…');
+    await new Promise((done) => setTimeout(done, 30));
+    if (!host.isCancelled()) lifted = liftObject(raw);
+  }
   if (host.isCancelled()) {
     world.dispose();
-    return createCancelledController('tet', 'Squish');
+    return createCancelledController('squish');
   }
 
   world.addCollider({ type: 'plane', normal: [0, 1, 0], offset: 0, friction: 0.65, label: 'floor' });
@@ -164,13 +146,12 @@ export async function createTetMode(host: PlayModeHost): Promise<PlayModeControl
   };
 
   let active: ActiveTetObject | null = null;
-  let currentPreset: TetMaterialPresetId = 'jelly';
-  let currentObjectId: TetObjectId = 'teddy-bear';
-  /** The scan on show, or null for a drawn shape. */
-  let scan: OpenScan | null = null;
-  let isOwnFile = false;
-  let loading = 0;
-  let cageResolution = DRAWN_CAGE;
+  let feel: TetMaterialPresetId = FEEL[splat.id] ?? 'jelly';
+  /** The drawn shape on show, or null for the open splat. */
+  let drawn: TetProceduralSplatId | null = null;
+  /** Keep the main object only, or everything in the file. */
+  let objectOnly = lifted !== null;
+  let cageResolution = isMobile ? DRAWN_CAGE : SCAN_CAGE;
   let paused = false;
   let showCage = false;
   let accumulator = 0;
@@ -180,81 +161,6 @@ export async function createTetMode(host: PlayModeHost): Promise<PlayModeControl
     splatScale: 1.0,
     useCovDeform: true,
     strainHeatmapMix: 0.0
-  };
-
-  hudContainer.innerHTML = `
-    <div class="ui-group glass play-group">
-      ${(Object.keys(OBJECT_LABELS) as TetObjectId[]).map(
-        (id) => `<button type="button" class="play-btn" data-tet-obj="${id}">${OBJECT_LABELS[id]}</button>`
-      ).join('')}
-    </div>
-    <div class="ui-group glass play-group" data-tet-file hidden>
-      <button type="button" class="play-btn" data-tet-action="object-only" title="Keep the main object and leave out the ground and sky">Object Only</button>
-      <button type="button" class="play-btn" data-tet-action="flip" title="Turn it the other way up">Flip</button>
-    </div>
-    <div class="ui-group glass play-group">
-      ${TET_MATERIAL_PRESET_ORDER.map(
-        (id) =>
-          `<button type="button" class="play-btn${id === currentPreset ? ' active' : ''}" data-tet-mat="${id}">${TET_MATERIAL_PRESETS[id].label}</button>`
-      ).join('')}
-    </div>
-    <div class="ui-group glass play-group">
-      <button type="button" class="play-btn primary" data-tet-action="drop">Drop</button>
-      <button type="button" class="play-btn" data-tet-action="bounce">Bounce</button>
-      <button type="button" class="play-btn" data-tet-action="toss">Toss</button>
-      <button type="button" class="play-btn active" data-tet-action="cov">Cov Σ'</button>
-      <button type="button" class="play-btn" data-tet-action="cage">Cage</button>
-      <button type="button" class="play-btn" data-tet-action="pause">Pause</button>
-      <label class="ui-inline play-label">Strain<input type="range" min="0" max="1" step="0.05" value="0" data-tet-strain /></label>
-      <label class="ui-inline play-label">Scale<input type="range" min="0.5" max="1.8" step="0.05" value="1" data-tet-scale /></label>
-      <label class="ui-inline play-label">Cage Res<input type="range" min="3" max="${MAX_CAGE}" step="1" value="5" data-tet-res /></label>
-    </div>
-  `;
-
-  const strainInput = hudContainer.querySelector<HTMLInputElement>('[data-tet-strain]')!;
-  const scaleInput = hudContainer.querySelector<HTMLInputElement>('[data-tet-scale]')!;
-  const resInput = hudContainer.querySelector<HTMLInputElement>('[data-tet-res]')!;
-  const covBtn = hudContainer.querySelector<HTMLButtonElement>('[data-tet-action="cov"]')!;
-  const cageBtn = hudContainer.querySelector<HTMLButtonElement>('[data-tet-action="cage"]')!;
-  const pauseBtn = hudContainer.querySelector<HTMLButtonElement>('[data-tet-action="pause"]')!;
-  const fileGroup = hudContainer.querySelector<HTMLElement>('[data-tet-file]')!;
-  const objectOnlyBtn = hudContainer.querySelector<HTMLButtonElement>('[data-tet-action="object-only"]')!;
-
-  const setActive = (selector: string, attr: string, value: string) => {
-    hudContainer.querySelectorAll<HTMLButtonElement>(selector).forEach((b) => {
-      b.classList.toggle('active', b.getAttribute(attr) === value);
-    });
-  };
-
-  const getStatusParts = (): string[] => {
-    if (!active) return ['Squish', 'Initializing…'];
-    const name = isOwnFile ? active.cloud.name : OBJECT_LABELS[currentObjectId];
-    return [
-      'Squish',
-      name,
-      `${(active.cloud.count / 1000).toFixed(1)}k splats`,
-      `${active.cage.tetCount} tets`,
-      TET_MATERIAL_PRESETS[currentPreset].label,
-      `WebGPU ${world.precision}`
-    ];
-  };
-
-  const refreshStatus = () => {
-    if (!disposed) host.setStatus(getStatusParts().join(' · '));
-  };
-
-  const syncHud = () => {
-    setActive('[data-tet-obj]', 'data-tet-obj', isOwnFile ? '' : currentObjectId);
-    fileGroup.hidden = !isOwnFile;
-    objectOnlyBtn.classList.toggle('active', scan?.objectOnly === true);
-    setActive('[data-tet-mat]', 'data-tet-mat', currentPreset);
-    covBtn.classList.toggle('active', Boolean(renderOptions.useCovDeform));
-    cageBtn.classList.toggle('active', showCage);
-    pauseBtn.textContent = paused ? 'Resume' : 'Pause';
-    pauseBtn.classList.toggle('active', paused);
-    strainInput.value = String(renderOptions.strainHeatmapMix ?? 0);
-    scaleInput.value = String(renderOptions.splatScale ?? 1);
-    resInput.value = String(cageResolution);
   };
 
   const disposeActiveObject = () => {
@@ -278,7 +184,7 @@ export async function createTetMode(host: PlayModeHost): Promise<PlayModeControl
 
   const spawnCloud = (cloud: TetSplatCloud) => {
     disposeActiveObject();
-    useScreenColors(scan !== null);
+    useScreenColors(drawn === null);
 
     const cage = buildTetCageForCloud(cloud, {
       mode: 'conforming',
@@ -288,7 +194,7 @@ export async function createTetMode(host: PlayModeHost): Promise<PlayModeControl
     });
     const binding = embedSplatsInTetCage(cloud, cage);
 
-    const spec = TET_MATERIAL_PRESETS[currentPreset];
+    const spec = TET_MATERIAL_PRESETS[feel];
     const body = world.addSoftBody({
       positions: cage.positions,
       tetrahedra: cage.tetrahedra,
@@ -306,7 +212,7 @@ export async function createTetMode(host: PlayModeHost): Promise<PlayModeControl
 
     const wireGeo = createGeometryFromTetMesh(cage.positions, cage.tetrahedra);
     const wireMat = new THREE.MeshBasicMaterial({
-      color: paint(0x38bdf8, scan !== null),
+      color: paint(0x38bdf8, drawn === null),
       wireframe: true,
       transparent: true,
       opacity: 0.38,
@@ -325,7 +231,7 @@ export async function createTetMode(host: PlayModeHost): Promise<PlayModeControl
       syncNormals: false
     });
 
-    const grabController = new SoftBodyGrabController(body, cage, scan !== null);
+    const grabController = new SoftBodyGrabController(body, cage, drawn === null);
     scene.add(grabController.gizmoGroup);
 
     active = {
@@ -342,95 +248,24 @@ export async function createTetMode(host: PlayModeHost): Promise<PlayModeControl
     };
 
     accumulator = 0;
-    syncHud();
-    refreshStatus();
+    host.changed();
   };
 
-  /** Build the soft body again from what is on show, after a change to the cage or the scan. */
+  /** Builds the soft body again from what is on show. */
   const respawn = () => {
-    if (!scan) {
-      spawnCloud(
-        createProceduralTetSplat(currentObjectId as TetProceduralSplatId, {
-          targetCount: 14_000,
-          baseY: DROP_HEIGHT_BASE
-        })
-      );
-      return;
-    }
-    let cloud = scan.raw;
-    if (scan.objectOnly) cloud = lift(scan).cloud;
-    if (scan.flipped) cloud = turnCloud(cloud, HALF_TURN);
+    if (drawn) return spawnCloud(createProceduralTetSplat(drawn, { targetCount: 14_000, baseY: DROP_HEIGHT_BASE }));
+    const cloud = objectOnly ? (lifted ??= liftObject(raw)).cloud : raw;
     spawnCloud(
       normalizeTetSplatCloud(
-        { ...cloud, name: scan.name },
-        {
-          targetExtent: 0.44,
-          byBulk: true,
-          baseY: DROP_HEIGHT_BASE,
-          maxSplats: isMobile ? 65_536 : 262_144
-        }
+        { ...cloud, name: splat.name },
+        { targetExtent: 0.44, byBulk: true, baseY: DROP_HEIGHT_BASE, maxSplats: isMobile ? 65_536 : 262_144 }
       )
     );
   };
 
-  const spawnProcedural = (id: TetProceduralSplatId) => {
-    if (scan) cageResolution = DRAWN_CAGE;
-    currentObjectId = id;
-    scan = null;
-    isOwnFile = false;
-    respawn();
-  };
-
-  const showScan = (next: OpenScan, ownFile: boolean) => {
-    if (!scan) cageResolution = isMobile ? DRAWN_CAGE : SCAN_CAGE;
-    scan = next;
-    isOwnFile = ownFile;
-    respawn();
-  };
-
-  /** `replaced` means something else was picked while this was loading. */
-  const spawnObject = async (id: TetObjectId): Promise<'shown' | 'missing' | 'replaced'> => {
-    const ticket = ++loading;
-    const source = SCANS[id];
-    if (!source) {
-      spawnProcedural(id as TetProceduralSplatId);
-      return 'shown';
-    }
-    host.setStatus(`Loading ${OBJECT_LABELS[id]}…`);
-    const buffer = await getDemoFile(source.file);
-    if (disposed || ticket !== loading) return 'replaced';
-    if (!buffer) {
-      host.setStatus(`${OBJECT_LABELS[id]} could not be loaded.`);
-      return 'missing';
-    }
-    currentObjectId = id;
-    currentPreset = source.material;
-    showScan(
-      {
-        raw: parseSplatFile(buffer, source.file, { normalize: false, flipY: false }),
-        name: OBJECT_LABELS[id],
-        objectOnly: id !== 'teddy-bear',
-        flipped: false
-      },
-      false
-    );
-    return 'shown';
-  };
-
-  const applyMaterial = (id: TetMaterialPresetId) => {
-    currentPreset = id;
-    if (active) {
-      active.body.setMaterial(TET_MATERIAL_PRESETS[id].material);
-      active.body.wake();
-    }
-    syncHud();
-    refreshStatus();
-  };
-
-  const setPaused = (next: boolean): boolean => {
+  const setPaused = (next: boolean) => {
     paused = next;
-    syncHud();
-    return paused;
+    host.changed();
   };
 
   const dropObject = (extraHeight = 0.24) => {
@@ -459,26 +294,10 @@ export async function createTetMode(host: PlayModeHost): Promise<PlayModeControl
     setPaused(false);
   };
 
-  const loadSplatFile = async (file: File): Promise<void> => {
-    if (disposed) return;
-    host.setStatus(`Parsing ${file.name}…`);
-    const ticket = ++loading;
-    const buf = await file.arrayBuffer();
-    if (disposed || ticket !== loading) return;
-    const raw = parseSplatFile(buf, file.name, { normalize: false, flipY: false });
-    // Lifting an object off its ground also turns it upright. Without ground, a .ply is usually upside down.
-    const opened: OpenScan = { raw, name: file.name.replace(/\.(ply|splat)$/i, ''), objectOnly: true, flipped: false };
-    opened.flipped = file.name.toLowerCase().endsWith('.ply') && !lift(opened).hadGround;
-    showScan(opened, true);
-  };
-
-  /** Change how the open file is used. Does nothing for the built-in objects. */
-  const setScan = (next: { objectOnly?: boolean; flipped?: boolean }): boolean => {
-    if (!scan || !isOwnFile) return false;
-    scan.objectOnly = next.objectOnly ?? scan.objectOnly;
-    scan.flipped = next.flipped ?? scan.flipped;
-    respawn();
-    return true;
+  const setCage = (on: boolean) => {
+    showCage = on;
+    if (active) active.cageWireMesh.visible = on;
+    host.changed();
   };
 
   // Pointer grab & yank
@@ -522,69 +341,8 @@ export async function createTetMode(host: PlayModeHost): Promise<PlayModeControl
     } else if (ev.key === 'r' || ev.key === 'R') {
       dropObject(0.24);
     } else if (ev.key === 'c' || ev.key === 'C') {
-      showCage = !showCage;
-      if (active) active.cageWireMesh.visible = showCage;
-      syncHud();
+      setCage(!showCage);
     }
-  };
-
-  const onHudClick = (ev: MouseEvent) => {
-    if (disposed) return;
-    const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('button');
-    if (!btn) return;
-
-    const obj = btn.dataset.tetObj as TetObjectId | undefined;
-    if (obj) {
-      void spawnObject(obj);
-      return;
-    }
-
-    const mat = btn.dataset.tetMat as TetMaterialPresetId | undefined;
-    if (mat) {
-      applyMaterial(mat);
-      return;
-    }
-
-    switch (btn.dataset.tetAction) {
-      case 'drop':
-        dropObject(0.24);
-        break;
-      case 'bounce':
-        bounceObject();
-        break;
-      case 'toss':
-        tossObject();
-        break;
-      case 'cov':
-        renderOptions.useCovDeform = !renderOptions.useCovDeform;
-        syncHud();
-        break;
-      case 'cage':
-        showCage = !showCage;
-        if (active) active.cageWireMesh.visible = showCage;
-        syncHud();
-        break;
-      case 'pause':
-        setPaused(!paused);
-        break;
-      case 'object-only':
-        setScan({ objectOnly: !scan?.objectOnly });
-        break;
-      case 'flip':
-        setScan({ flipped: !scan?.flipped });
-        break;
-    }
-  };
-
-  const onStrainInput = () => {
-    renderOptions.strainHeatmapMix = Number(strainInput.value);
-  };
-  const onScaleInput = () => {
-    renderOptions.splatScale = Number(scaleInput.value);
-  };
-  const onResChange = () => {
-    cageResolution = Math.max(3, Math.min(MAX_CAGE, Math.round(Number(resInput.value))));
-    respawn();
   };
 
   canvas.addEventListener('pointerdown', onPointerDown);
@@ -592,17 +350,11 @@ export async function createTetMode(host: PlayModeHost): Promise<PlayModeControl
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointercancel', onPointerUp);
   window.addEventListener('keydown', onKeyDown);
-  hudContainer.addEventListener('click', onHudClick);
-  strainInput.addEventListener('input', onStrainInput);
-  scaleInput.addEventListener('input', onScaleInput);
-  resInput.addEventListener('change', onResChange);
 
-  // Start with the teddy bear, or the drawn bear when its file is not served.
-  if ((await spawnObject('teddy-bear')) === 'missing') spawnProcedural('gummy-bear');
+  respawn();
 
   return {
-    modeId: 'tet',
-    label: 'Squish',
+    modeId: 'squish',
     stepFrame(dt, viewportWidth, viewportHeight) {
       if (disposed || !active) return;
 
@@ -639,119 +391,72 @@ export async function createTetMode(host: PlayModeHost): Promise<PlayModeControl
       sampleSplats(active.binding, active.cage, active.grabController.positions, active.shadowPoints);
       floorShadow.update(active.shadowPoints);
     },
-    loadSplatFile,
-    getStatusParts,
-    getSceneSlug() {
-      return `squish-${isOwnFile ? active?.cloud.name ?? 'custom' : currentObjectId}`;
-    },
-    getState() {
-      return {
-        objectId: isOwnFile ? 'custom' : currentObjectId,
-        objectOnly: scan?.objectOnly ?? null,
-        flipped: scan?.flipped ?? null,
-        objectName: active?.cloud.name ?? currentObjectId,
-        material: currentPreset,
-        splatCount: active?.cloud.count ?? 0,
-        tetCount: active?.cage.tetCount ?? 0,
-        vertexCount: active?.cage.vertexCount ?? 0,
-        cageResolution,
-        showCage,
-        paused,
-        useCovDeform: Boolean(renderOptions.useCovDeform),
-        strainHeatmapMix: renderOptions.strainHeatmapMix ?? 0,
-        splatScale: renderOptions.splatScale ?? 1,
-        precision: world.precision
-      };
-    },
-    setPaused,
-    async readTelemetry() {
-      const [bodies, diagnostics] = await Promise.all([
-        world.readTelemetry(),
-        world.readDiagnostics()
-      ]);
-      return {
-        bodies,
-        diagnostics: {
-          stepCount: diagnostics.stepCount,
-          nanDetected: diagnostics.nanDetected,
-          maxSpeed: diagnostics.maxSpeed
+    getState: () => ({
+      shape: drawn ?? 'splat',
+      objectOnly: drawn === null && objectOnly,
+      material: feel,
+      paused,
+      cage: showCage,
+      cageDetail: cageResolution,
+      strain: renderOptions.strainHeatmapMix ?? 0,
+      size: renderOptions.splatScale ?? 1,
+      splatCount: active?.cloud.count ?? 0,
+      tetCount: active?.cage.tetCount ?? 0,
+      vertexCount: active?.cage.vertexCount ?? 0,
+      precision: world.precision
+    }),
+    run(command, args) {
+      switch (command) {
+        case 'setShape': {
+          const next = args.shape === 'splat' ? null : DRAWN.find((d) => d === args.shape);
+          if (next === undefined) throw new Error('Unknown shape');
+          if ((next === null) !== (drawn === null)) cageResolution = next || isMobile ? DRAWN_CAGE : SCAN_CAGE;
+          drawn = next;
+          return respawn();
         }
-      };
-    },
-    runCommand(name, args) {
-      switch (name) {
-        case 'setTetObject': {
-          const obj = String(args?.object ?? 'teddy-bear') as TetObjectId;
-          if (!(obj in OBJECT_LABELS)) {
-            return { ok: false, error: `Unknown tet object "${obj}"` };
-          }
-          return spawnObject(obj).then((result) => ({
-            ok: result === 'shown',
-            objectId: obj,
-            splatCount: active?.cloud.count ?? 0,
-            tetCount: active?.cage.tetCount ?? 0
-          }));
+        case 'setObjectOnly':
+          objectOnly = args.on === true;
+          return drawn ? host.changed() : respawn();
+        case 'setMaterial': {
+          const id = String(args.material);
+          if (!Object.hasOwn(TET_MATERIAL_PRESETS, id)) throw new Error('Unknown material');
+          feel = id as TetMaterialPresetId;
+          active?.body.setMaterial(TET_MATERIAL_PRESETS[feel].material);
+          active?.body.wake();
+          return host.changed();
         }
-        case 'setTetScan': {
-          const ok = setScan({
-            objectOnly: typeof args?.objectOnly === 'boolean' ? args.objectOnly : undefined,
-            flipped: typeof args?.flipped === 'boolean' ? args.flipped : undefined
-          });
-          return ok
-            ? { ok, objectOnly: scan?.objectOnly, flipped: scan?.flipped, splatCount: active?.cloud.count ?? 0 }
-            : { ok, error: 'Open a .ply or .splat file in Squish first' };
-        }
-        case 'setTetMaterial': {
-          const mat = String(args?.material ?? 'jelly') as TetMaterialPresetId;
-          if (!(mat in TET_MATERIAL_PRESETS)) {
-            return { ok: false, error: `Unknown tet material "${mat}"` };
-          }
-          applyMaterial(mat);
-          return { ok: true, material: mat };
-        }
-        case 'setTetParams': {
-          if (typeof args?.useCovDeform === 'boolean') {
-            renderOptions.useCovDeform = args.useCovDeform;
-          }
-          if (typeof args?.showCage === 'boolean') {
-            showCage = args.showCage;
-            if (active) active.cageWireMesh.visible = showCage;
-          }
-          if (typeof args?.strainHeatmapMix === 'number') {
-            renderOptions.strainHeatmapMix = Math.max(0, Math.min(1, args.strainHeatmapMix));
-          }
-          if (typeof args?.splatScale === 'number') {
-            renderOptions.splatScale = Math.max(0.25, Math.min(2.5, args.splatScale));
-          }
-          if (typeof args?.cageResolution === 'number') {
-            const nextRes = Math.max(3, Math.min(MAX_CAGE, Math.round(args.cageResolution)));
-            if (nextRes !== cageResolution) {
-              cageResolution = nextRes;
-              respawn();
+        case 'setLook':
+          if (args.strain !== undefined) renderOptions.strainHeatmapMix = finite(args.strain, 'strain', 0, 1);
+          if (args.size !== undefined) renderOptions.splatScale = finite(args.size, 'size', 0.25, 2.5);
+          if (args.cage !== undefined) setCage(args.cage === true);
+          if (args.cageDetail !== undefined) {
+            const next = Math.round(finite(args.cageDetail, 'cage detail', CAGE.min, CAGE.max));
+            if (next !== cageResolution) {
+              cageResolution = next;
+              return respawn();
             }
           }
-          syncHud();
-          return {
-            ok: true,
-            useCovDeform: Boolean(renderOptions.useCovDeform),
-            showCage,
-            strainHeatmapMix: renderOptions.strainHeatmapMix ?? 0,
-            splatScale: renderOptions.splatScale ?? 1,
-            cageResolution
-          };
-        }
-        case 'dropTet':
-          dropObject(typeof args?.extraHeight === 'number' ? args.extraHeight : 0.24);
-          return { ok: true };
-        case 'bounceTet':
-          bounceObject();
-          return { ok: true };
-        case 'tossTet':
-          tossObject();
-          return { ok: true };
+          return host.changed();
+        case 'drop':
+          return dropObject(args.height === undefined ? undefined : finite(args.height, 'height', 0, 2));
+        case 'bounce':
+          return bounceObject();
+        case 'toss':
+          return tossObject();
         default:
-          return { ok: false, error: `Unsupported tet command "${name}"` };
+          throw new Error(`Cannot ${command} here`);
       }
+    },
+    setPaused,
+    reset() {
+      respawn();
+      setPaused(false);
+    },
+    // It lies in a studio, away from where it was scanned.
+    look: () => null,
+    async readTelemetry() {
+      const [bodies, diagnostics] = await Promise.all([world.readTelemetry(), world.readDiagnostics()]);
+      return { bodies, diagnostics };
     },
     dispose() {
       if (disposed) return;
@@ -761,10 +466,6 @@ export async function createTetMode(host: PlayModeHost): Promise<PlayModeControl
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerUp);
       window.removeEventListener('keydown', onKeyDown);
-      hudContainer.removeEventListener('click', onHudClick);
-      strainInput.removeEventListener('input', onStrainInput);
-      scaleInput.removeEventListener('input', onScaleInput);
-      resInput.removeEventListener('change', onResChange);
 
       orbit.enabled = true;
       useScreenColors(false);
@@ -776,7 +477,6 @@ export async function createTetMode(host: PlayModeHost): Promise<PlayModeControl
       floorShadow.dispose();
 
       world.dispose();
-      hudContainer.innerHTML = '';
     }
   };
 }

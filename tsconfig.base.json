@@ -21,7 +21,6 @@
       "@splat-tools/ui": ["packages/ui/src/index.ts"],
       "@splat-tools/merge": ["tools/merge/src/index.ts"],
       "@splat-tools/flight": ["tools/flight/src/index.ts"],
-      "@splat-tools/inspect": ["tools/inspect/src/index.ts"],
       "@splat-tools/play": ["tools/play/src/index.ts"]
     }
   }

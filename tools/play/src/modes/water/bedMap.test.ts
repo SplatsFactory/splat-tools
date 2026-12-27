@@ -6,7 +6,7 @@ import { parseDotSplat } from '../../splat/loaders';
 import { decodeDataUriBytes } from '../../stage/nedoWeights';
 import sr22SplatDataUri from '../../../../../apps/hub/public/demos/sr-22.splat?url&inline';
 import { PAST_EDGE, bedAt, buildBedMap, clearestSpot, hoseArea, levelFloorCover, volumeAtLevel } from './bedMap';
-import { substepsFor } from './WaterSim';
+import { longestFrame, smallestCell, substepsFor } from './WaterSim';
 
 /** The scene turned about the Z axis. */
 function rolled(scene: GaussianSplatScene, degrees: number): GaussianSplatScene {
@@ -119,5 +119,13 @@ describe('substepsFor', () => {
       expect((wave * (1 / 30)) / steps).toBeLessThan(cell / Math.SQRT2);
     }
     expect(substepsFor(1 / 120, cell)).toBeLessThan(substepsFor(1 / 30, cell));
+  });
+
+  it('slows time down before waves outrun the cells of a small pool', () => {
+    for (const cell of [0.004, 0.0145, 0.03]) {
+      const seconds = Math.min(1 / 20, longestFrame(cell));
+      expect((Math.sqrt(9.81 * 0.16) * seconds) / substepsFor(seconds, cell)).toBeLessThan(cell / Math.SQRT2);
+    }
+    expect(longestFrame(smallestCell(9.81), true)).toBeCloseTo(1 / 30, 5);
   });
 });

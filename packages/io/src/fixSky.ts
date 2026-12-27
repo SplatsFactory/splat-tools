@@ -17,6 +17,7 @@ import {
   type ByteSource,
   type PlyHeader
 } from './plyStream';
+import type { SplatCloud } from './clearWater';
 import { SH_C0 } from './sh';
 
 export { FIX_SKY_MAX_RADIUS };
@@ -139,20 +140,6 @@ export interface FixSkyBlobOptions extends Omit<FixSkyRunOptions, 'onSummary'> {
 
 export interface FixSkyWritableSink {
   write(chunk: Uint8Array): Promise<void> | void;
-}
-
-export interface SkyShellPreviewData {
-  readonly count: number;
-  /** Interleaved XYZ positions in parent PLY model coordinates. */
-  readonly positions: Float32Array;
-  /** Interleaved RGB [0..1] colors. */
-  readonly colors: Float32Array;
-  /** Linear tangent disk radius sigma (identical for all shell splats). */
-  readonly sigma: number;
-  /** Linear normal thickness (0.02 * sigma). */
-  readonly thickness: number;
-  /** Interleaved inward quaternions in wxyz order. */
-  readonly rotationsWxyz: Float32Array;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -466,6 +453,16 @@ export function parsePriorFixSkyShellComment(header: PlyHeader): FixSkyPriorShel
     }
   }
   return matched;
+}
+
+/** A PLY file without the sky that was baked into it. Other files come back as they are. */
+export async function withoutSky(file: File): Promise<File> {
+  const header = await readPlyHeader(byteSourceFromBlob(file));
+  const sky = parsePriorFixSkyShellComment(header);
+  if (!sky) return file;
+  const { headerText, headerByteLength, vertexStride } = header;
+  const start = headerText.replace(/^element vertex \d+/m, `element vertex ${sky.shellStart}`).replace(/^comment splats_fix_sky_v1 .*\n/gm, '');
+  return new File([start, file.slice(headerByteLength, headerByteLength + sky.shellStart * vertexStride)], file.name);
 }
 
 async function validatePriorFixSkyShellTail(
@@ -1558,51 +1555,25 @@ export function buildFixSkyShellChunk(
   return out;
 }
 
-/**
- * Generates lightweight typed-array preview data for interactive 3D dome rendering
- * without encoding or allocating a full PLY buffer.
- */
-export function generateSkyShellPreviewSplats(
-  analysis: FixSkyAnalysisSummary,
-  config: FixSkyConfigV1,
-  maxPreviewCount = 6000
-): SkyShellPreviewData {
-  const nTotal = config.shellSplatCount;
-  const step = Math.max(1, Math.ceil(nTotal / Math.max(64, maxPreviewCount)));
-  const count = Math.ceil(nTotal / step);
-  const positions = new Float32Array(count * 3);
-  const colors = new Float32Array(count * 3);
-  const rotationsWxyz = new Float32Array(count * 4);
-
-  // Compensate disk sigma slightly when subsampling for preview so dome stays gap-free visually
-  const previewSigma = analysis.shellSigma * Math.sqrt(step);
-
-  let outIdx = 0;
-  for (let i = 0; i < nTotal && outIdx < count; i += step) {
-    const splat = evaluateSkyShellSplat(i, analysis, config);
-    const i3 = outIdx * 3;
-    const i4 = outIdx * 4;
-    positions[i3] = splat.position[0];
-    positions[i3 + 1] = splat.position[1];
-    positions[i3 + 2] = splat.position[2];
-    colors[i3] = splat.rgb[0];
-    colors[i3 + 1] = splat.rgb[1];
-    colors[i3 + 2] = splat.rgb[2];
-    rotationsWxyz[i4] = splat.rotWxyz[0];
-    rotationsWxyz[i4 + 1] = splat.rotWxyz[1];
-    rotationsWxyz[i4 + 2] = splat.rotWxyz[2];
-    rotationsWxyz[i4 + 3] = splat.rotWxyz[3];
-    outIdx += 1;
-  }
-
-  return {
-    count: outIdx,
-    positions,
-    colors,
-    sigma: previewSigma,
-    thickness: 0.02 * previewSigma,
-    rotationsWxyz
+/** The sky as splats, to show it before it is baked. */
+export function skyCloud(analysis: FixSkyAnalysisSummary, config: FixSkyConfigV1): SplatCloud {
+  const count = config.shellSplatCount;
+  const cloud = {
+    count,
+    positions: new Float32Array(count * 3),
+    scales: new Float32Array(count * 3),
+    rotations: new Float32Array(count * 4),
+    colors: new Float32Array(count * 3),
+    opacities: new Float32Array(count).fill(FIX_SKY_SHELL_OPACITY)
   };
+  for (let i = 0; i < count; i += 1) {
+    const { position, rotWxyz: [w, x, y, z], logScale, rgb } = evaluateSkyShellSplat(i, analysis, config);
+    cloud.positions.set(position, i * 3);
+    cloud.scales.set(logScale.map(Math.exp), i * 3);
+    cloud.rotations.set([x, y, z, w], i * 4);
+    cloud.colors.set(rgb, i * 3);
+  }
+  return cloud;
 }
 
 /**
@@ -2017,74 +1988,22 @@ export async function bakeFixSkyBlob(
   };
 }
 
-/**
- * Streams a bounded preview sample of the parent splats along with exact per-sample
- * prune flags so the browser UI can preview large PLYs without loading the full file into RAM.
- */
-export async function sampleFixSkyPreviewSplats(
-  source: ByteSource,
-  ctx: FixSkyAnalysisContext,
-  options: { sampleLimit?: number; chunkVertices?: number } = {}
-): Promise<{
-  count: number;
-  positions: Float32Array;
-  colors: Float32Array;
-  prunedFlags: Uint8Array;
-}> {
+/** For each splat of the place, 1 where `bakeFixSkyBlob` leaves it out: a floater, or part of an older sky. */
+export async function findDroppedSplats(source: ByteSource, ctx: FixSkyAnalysisContext): Promise<Uint8Array> {
   await assertFixSkyAnalysisContextMatches(source, ctx);
   const { header, offsets, analysis, pruneModel, config, priorShell, fallbackShell } = ctx;
-  const effectiveParentCount = priorShell ? priorShell.shellStart : header.vertexCount;
-  const parentStreamHeader: PlyHeader =
-    effectiveParentCount === header.vertexCount
-      ? header
-      : { ...header, vertexCount: effectiveParentCount };
-  const sampleLimit = Math.max(100, options.sampleLimit ?? 60_000);
-  const step = Math.max(1, Math.ceil(effectiveParentCount / sampleLimit));
-
-  const posList: number[] = [];
-  const colList: number[] = [];
-  const prunedList: number[] = [];
-
-  for await (const chunk of streamPlyVertexChunks(source, parentStreamHeader, { chunkVertices: options.chunkVertices })) {
+  const count = priorShell ? priorShell.shellStart : header.vertexCount;
+  const dropped = new Uint8Array(count);
+  for await (const chunk of streamPlyVertexChunks(source, { ...header, vertexCount: count })) {
     const view = new DataView(chunk.bytes.buffer, chunk.bytes.byteOffset, chunk.bytes.byteLength);
     for (let i = 0; i < chunk.vertexCount; i += 1) {
-      const globalIdx = chunk.startVertex + i;
       const row = i * header.vertexStride;
-      if (fallbackShell && isFallbackPriorSkyShellVertex(view, row, offsets, fallbackShell)) {
-        continue;
-      }
-      const pruned = config.pruneSkyFloaters
-        ? shouldPruneVertex(view, row, offsets, analysis, pruneModel, config)
-        : false;
-
-      // Always include pruned candidates (up to 4096) so the user can clearly see them in preview
-      if (globalIdx % step !== 0 && !(pruned && prunedList.length < sampleLimit + 4096)) {
-        continue;
-      }
-
-      const x = view.getFloat32(row + offsets.x, true);
-      const y = view.getFloat32(row + offsets.y, true);
-      const z = view.getFloat32(row + offsets.z, true);
-      const opLogit = view.getFloat32(row + offsets.opacity, true);
-      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || !Number.isFinite(opLogit)) {
-        continue;
-      }
-      if (!pruned && sigmoid(opLogit) < 0.05) continue;
-
-      posList.push(x, y, z);
-      colList.push(
-        clamp01(0.5 + SH_C0 * view.getFloat32(row + offsets.dc0, true)),
-        clamp01(0.5 + SH_C0 * view.getFloat32(row + offsets.dc1, true)),
-        clamp01(0.5 + SH_C0 * view.getFloat32(row + offsets.dc2, true))
-      );
-      prunedList.push(pruned ? 1 : 0);
+      if (
+        (fallbackShell && isFallbackPriorSkyShellVertex(view, row, offsets, fallbackShell)) ||
+        shouldPruneVertex(view, row, offsets, analysis, pruneModel, config)
+      )
+        dropped[chunk.startVertex + i] = 1;
     }
   }
-
-  return {
-    count: prunedList.length,
-    positions: new Float32Array(posList),
-    colors: new Float32Array(colList),
-    prunedFlags: new Uint8Array(prunedList)
-  };
+  return dropped;
 }

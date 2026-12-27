@@ -197,6 +197,7 @@ export class PlayCanvasSplatViewer implements SplatViewerAdapter {
   private activeUntilMs = 0;
   private movingUntilMs = 0;
   private disposed = false;
+  private filming = false;
 
   private readonly handleUpdate = (dt: number) => this.onUpdate(dt);
   private readonly handlePreRender = () => this.onPreRender();
@@ -377,6 +378,12 @@ export class PlayCanvasSplatViewer implements SplatViewerAdapter {
     this.app.off('postrender', this.handlePostRender);
     this.picker.destroy();
     this.app.destroy();
+  }
+
+  setFilming(on: boolean): void {
+    this.filming = on;
+    this.resizeFromLayout(false);
+    this.requestRender();
   }
 
   private requestRender(settleMs = 550): void {
@@ -660,7 +667,7 @@ export class PlayCanvasSplatViewer implements SplatViewerAdapter {
       width,
       height,
       this.config.pixelRatio,
-      moving
+      moving && !this.filming
     );
 
     if (
@@ -761,7 +768,7 @@ export class PlayCanvasSplatViewer implements SplatViewerAdapter {
     }
 
     if (this.config.idleNoDraw) {
-      this.app.renderNextFrame = this.isDragging || this.keys.size > 0 || now < this.activeUntilMs;
+      this.app.renderNextFrame = this.filming || this.isDragging || this.keys.size > 0 || now < this.activeUntilMs;
     }
   }
 

@@ -1,0 +1,339 @@
+import * as THREE from 'three';
+import type { WebGPURenderer } from 'three/webgpu';
+import { outdoorBackdrop, type BackdropScene } from '../../splat/backdrop';
+import type { WebGPUSplatOptions } from '../../splat/WebGPUSplatMesh';
+import { bedAt, buildBedMap, clearestSpot, hoseArea, levelFloorCover, volumeAtLevel, type BedMap } from './bedMap';
+import { Falls } from './Falls';
+import type { MovingWater } from './movingWater';
+import { buildShoreBed, type LakeShape } from './shoreBed';
+import { Spring } from './Spring';
+import { buildSpringBed, traceRun } from './springRun';
+import { gravityFor, type WaterSetup } from './waterScenes';
+import { GRAVITY, WaterSim, smallestCell, type BallKind } from './WaterSim';
+import { WaterView, type WaterLook } from './WaterView';
+import { MAX_BALLS } from './waterWgsl';
+
+/** Grid cells along the longer side of the water. */
+const CELLS = 448;
+const FEWEST_CELLS = 64;
+/** Seconds it takes to pour the first fill. */
+const FILL_SECONDS = 10;
+const LEVEL_STEPS = 96;
+/** Fastest the water may rise under the hose, in meters per second. Faster stacks up a cone. */
+const POUR_SPEED = 0.32;
+/** Upright scans cover their floor 0.39 to 3.2 times, ones tilted 8° or more at most 0.15. */
+const MIN_FLOOR_COVER = 0.25;
+/** Ways water can take down a spring. */
+const SPRING_PATHS = 1_600;
+const SPRING_CELLS = 320;
+/** Seconds the drain stays open after the depth is lowered. */
+const DRAIN_SECONDS = 4;
+
+type SharedLook = Omit<WaterLook, 'sky' | 'shore' | 'moving'>;
+
+const ROOM_LOOK: SharedLook = {
+  absorb: [0.55, 0.13, 0.08],
+  tint: [0.016, 0.105, 0.115],
+  clear: true,
+  ripples: 0,
+  gravity: GRAVITY,
+  mirrorReach: 1.6
+};
+const SPRING_LOOK: SharedLook = { ...ROOM_LOOK, absorb: [1.5, 0.7, 0.9], tint: [0.03, 0.06, 0.05], mirrorReach: 1.2, mirrorSplats: 260_000, overlap: 0.2 };
+const LAKE_LOOK: Omit<SharedLook, 'gravity'> = {
+  absorb: [9, 4, 5],
+  tint: [0.012, 0.05, 0.04],
+  clear: false,
+  ripples: 0.028,
+  mirrorReach: 4,
+  mirrorSplats: 220_000
+};
+
+/** Depth per second a source adds where it lands. */
+const SOURCE_RISE = 0.3;
+
+/** Lookup between how much water is in the scene and how high it stands. */
+function levelTable(map: BedMap, top: number): { levelFor(volume: number): number; volumeFor(level: number): number } {
+  const volumes = new Float64Array(LEVEL_STEPS + 1);
+  for (let k = 0; k <= LEVEL_STEPS; k++) volumes[k] = volumeAtLevel(map, map.floorY + (top * k) / LEVEL_STEPS);
+  return {
+    volumeFor(level) {
+      const t = Math.min(LEVEL_STEPS, Math.max(0, ((level - map.floorY) / top) * LEVEL_STEPS));
+      const k = Math.min(LEVEL_STEPS - 1, Math.floor(t));
+      return volumes[k] + (volumes[k + 1] - volumes[k]) * (t - k);
+    },
+    levelFor(volume) {
+      let k = 0;
+      while (k < LEVEL_STEPS - 1 && volumes[k + 1] < volume) k++;
+      const span = Math.max(1e-9, volumes[k + 1] - volumes[k]);
+      const t = Math.min(1, Math.max(0, (volume - volumes[k]) / span));
+      return map.floorY + (top * (k + t)) / LEVEL_STEPS;
+    }
+  };
+}
+
+/** Cells for a lake. A small pool gets fewer, or its waves would outrun them. */
+function lakeCells({ region: { minX, maxX, minZ, maxZ } }: LakeShape, gravity: number): number {
+  const side = Math.max(maxX - minX, maxZ - minZ);
+  return Math.max(FEWEST_CELLS, Math.min(CELLS, Math.floor(side / smallestCell(gravity))));
+}
+
+/** Water running in one scene: the simulation, how it is drawn, and what is poured and dropped into it. */
+export class WaterRun {
+  readonly group = new THREE.Group();
+  setup!: WaterSetup;
+  sim!: WaterSim;
+  view: WaterView | null = null;
+  /** Water over the floor that is asked for. At a spring, how far the tap is open. */
+  depth = 0;
+  sunDeg = 58;
+  caustics = true;
+  paused = false;
+  /** Water poured so far, in cubic meters. Drained and refilled levels settle to exactly this. */
+  poured = 0;
+  floorFound = true;
+  /** Seconds the water has run. */
+  clock = 0;
+  onSort: WaterView['splats']['onSort'] = null;
+
+  private moving: MovingWater | null = null;
+  private spring: Spring | null = null;
+  private table!: ReturnType<typeof levelTable>;
+  private touchSeconds = 0;
+  private drainSeconds = 0;
+  /** Open floor under the hose, in square meters. */
+  private pourArea = 1;
+  private dropped = 0;
+  private readonly plainExposure: number;
+  private readonly plainBackdrop: BackdropScene['backgroundNode'];
+
+  constructor(
+    private readonly renderer: WebGPURenderer,
+    private readonly device: GPUDevice,
+    private readonly scene: THREE.Scene,
+    private readonly splatOptions: WebGPUSplatOptions = { depthBias: 0.00018, renderOrder: 20 }
+  ) {
+    this.group.name = 'WaterRun';
+    scene.add(this.group);
+    this.plainExposure = renderer.toneMappingExposure;
+    this.plainBackdrop = (scene as BackdropScene).backgroundNode ?? null;
+  }
+
+  show(next: WaterSetup): void {
+    const { renderer, device } = this;
+    this.setup = next;
+    this.depth = next.depth;
+    const { lake } = next;
+    const source = next.spring;
+    const gravity = gravityFor(next);
+    const paths = source ? traceRun(source.shape, source.beds, SPRING_PATHS) : [];
+    const bed = lake
+      ? buildShoreBed(lake, lakeCells(lake, gravity))
+      : source
+        ? buildSpringBed(source.shape, source.beds, paths, SPRING_CELLS)
+        : buildBedMap(next.scene, { cells: CELLS });
+    const old = { sim: this.sim as WaterSim | undefined, moving: this.moving };
+    const sim = (this.sim = new WaterSim(
+      renderer,
+      device,
+      bed,
+      lake
+        ? { gravity, openBorder: next.openBorder ?? 0.7, breeze: 0, ballScale: next.ballScale ?? 0.45 }
+        : source
+          ? { breeze: 0.4, ballScale: 0.4 }
+          : {}
+    ));
+    const base: Omit<WaterLook, 'sky'> = lake ? { ...LAKE_LOOK, gravity, shore: lake.shore } : source ? SPRING_LOOK : ROOM_LOOK;
+    sim.lightsBed = next.look?.clear ?? !lake;
+    this.spring = source ? new Spring(next.scene, paths) : null;
+    const falls = lake?.spill ? new Falls(renderer, device, sim, next.scene, lake.spill, gravity) : null;
+    if (falls) falls.heavy = next.heavy ?? 1;
+    this.moving = this.spring ?? falls;
+    this.table = levelTable(bed, 1.4);
+    if (lake || source) {
+      sim.hose = next.source ? [next.source[0], next.source[2], 0.18] : [...(next.dropAt ?? [0, 0]), 0.35];
+      this.floorFound = true;
+    } else {
+      const [hx, hz] = clearestSpot(bed);
+      // A bigger fill pours over a wider circle.
+      const flow = this.table.volumeFor(bed.floorY + next.depth) / FILL_SECONDS;
+      sim.hose = [hx, hz, Math.max(0.35, Math.sqrt(flow / (Math.PI * POUR_SPEED)))];
+      this.floorFound = levelFloorCover(next.scene, bed) >= MIN_FLOOR_COVER;
+    }
+    this.pourArea = Math.max(0.01, hoseArea(bed, ...sim.hose));
+    const look: WaterLook = { ...base, ...next.look, sky: next.sky, moving: this.moving ?? undefined };
+    const drawn = this.moving?.scene ?? next.scene;
+    if (this.view) {
+      this.view.use(sim, look, drawn);
+    } else {
+      this.view = new WaterView(drawn, sim, look, this.splatOptions);
+      this.view.splats.onSort = (...args) => this.onSort?.(...args);
+      this.group.add(this.view.group);
+    }
+    old.sim?.dispose();
+    old.moving?.dispose();
+    renderer.toneMappingExposure = this.plainExposure * (next.exposure ?? 1);
+    (this.scene as BackdropScene).backgroundNode = next.outdoors ? outdoorBackdrop(next.sky) : this.plainBackdrop;
+    this.setSun(this.sunDeg);
+    this.startOver();
+  }
+
+  startOver(): void {
+    const { setup, sim, table } = this;
+    if (setup.lake) {
+      this.depth = setup.depth;
+      sim.fill(sim.bed.floorY + this.depth);
+      this.poured = table.volumeFor(sim.bed.floorY + this.depth);
+    } else if (setup.spring) {
+      // The hollow holds a little water already. The tap opens on a dry ledge.
+      this.depth = setup.depth;
+      sim.fill(setup.spring.shape.pool.start);
+      this.spring?.clear();
+      this.poured = 0;
+    } else {
+      sim.clear();
+      this.poured = 0;
+    }
+    this.dropped = 0;
+    this.touchSeconds = 0;
+    this.drainSeconds = 0;
+  }
+
+  setSun(degrees: number): void {
+    this.sunDeg = degrees;
+    const el = THREE.MathUtils.degToRad(degrees);
+    const az = THREE.MathUtils.degToRad(this.setup.sunAzimuthDeg);
+    this.sim.sun.set(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az));
+    this.view?.shading.setSun(this.sim.sun);
+  }
+
+  /** Height the water comes to rest at. */
+  stillLevel(): number {
+    return this.setup.spring ? this.setup.spring.shape.pool.level : this.table.levelFor(this.poured);
+  }
+
+  setDepth(value: number): void {
+    if (this.setup.spring) {
+      this.depth = Math.min(1, Math.max(0, value));
+      return;
+    }
+    const { table, sim } = this;
+    const before = table.volumeFor(sim.bed.floorY + this.depth);
+    this.depth = Math.min(1.2, Math.max(0, value));
+    const wanted = table.volumeFor(sim.bed.floorY + this.depth);
+    // Lowering drains everywhere at once; raising turns the hose back on.
+    if (wanted < before && wanted < this.poured) {
+      this.poured = wanted;
+      this.drainSeconds = DRAIN_SECONDS;
+    }
+  }
+
+  dropBall(kind: BallKind, center?: readonly number[]): number {
+    const { sim, setup } = this;
+    const slot = this.dropped++ % MAX_BALLS;
+    // Spread drops around the hose on a golden-angle spiral, skipping anything solid.
+    const [hx, hz] = setup.dropAt ?? sim.hose;
+    let x = center?.[0] ?? hx;
+    let z = center?.[2] ?? hz;
+    if (!center) {
+      for (let k = 0; k < 24; k++) {
+        const turn = (slot + k * 5) * 2.39996;
+        const away = 0.25 + 0.16 * Math.sqrt(slot + k);
+        const tx = hx + Math.cos(turn) * away;
+        const tz = hz + Math.sin(turn) * away;
+        if (bedAt(sim.bed, tx, tz) < (setup.spring ? this.stillLevel() : sim.bed.floorY + 0.1)) {
+          x = tx;
+          z = tz;
+          break;
+        }
+      }
+    }
+    sim.addBall(kind, [x, center?.[1] ?? this.stillLevel() + 0.75, z], slot);
+    return slot;
+  }
+
+  splash(x: number, z: number, strength = 1): void {
+    this.sim.touch = [x, z, 0.13, 0.07 * strength];
+    this.touchSeconds = 0.09;
+  }
+
+  /** Pushes the water down under a finger until `letGo`. */
+  press(x: number, z: number): void {
+    this.sim.touch = [x, z, 0.12, 0.05];
+    this.touchSeconds = Infinity;
+  }
+
+  get pressed(): boolean {
+    return this.touchSeconds === Infinity;
+  }
+
+  letGo(): void {
+    this.touchSeconds = 0;
+  }
+
+  /** Where a ray meets the still water, if that is on the simulated part. */
+  under(ray: THREE.Ray): THREE.Vector3 | null {
+    const hit = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.stillLevel()), new THREE.Vector3());
+    if (!hit) return null;
+    const { x0, z0 } = this.sim.bed;
+    const [w, d] = this.sim.size;
+    return hit.x > x0 && hit.z > z0 && hit.x < x0 + w && hit.z < z0 + d ? hit : null;
+  }
+
+  /** Runs the water for one frame and draws the images its surface needs. Call right before the scene is drawn. */
+  frame(dt: number, camera: THREE.PerspectiveCamera, width: number, height: number, timing?: GPUComputePassTimestampWrites): void {
+    const { setup, sim, view, table, spring, device } = this;
+    if (!view) return;
+    // Below 30 fps the water slows down instead of taking steps too long to stay stable.
+    const seconds = this.paused ? 0 : Math.min(dt, 1 / 30);
+    this.clock += seconds;
+    const wanted = setup.spring ? 0 : table.volumeFor(sim.bed.floorY + this.depth);
+    const pouring = this.floorFound && !setup.lake && this.poured < wanted - 1e-6;
+    if (spring && setup.spring) {
+      sim.hoseRate = 0;
+      spring.open = this.depth;
+      sim.inflow = (spring.openedAt(spring.travel) * setup.spring.shape.litersPerSecond) / 1000;
+    } else if (setup.lake) {
+      // The river upstream keeps a lake at its level, so it refills all over rather than from a hose.
+      sim.hoseRate = setup.source ? SOURCE_RISE : 0;
+      this.poured = wanted;
+    } else if (pouring && seconds > 0) {
+      const full = Math.max(wanted, table.volumeFor(sim.bed.floorY + setup.depth));
+      const flow = Math.min((wanted - this.poured) / seconds, full / FILL_SECONDS);
+      sim.hoseRate = flow / this.pourArea;
+      this.poured += flow * seconds;
+    } else {
+      sim.hoseRate = 0;
+    }
+    const level = this.stillLevel();
+    sim.targetLevel = level;
+    // The water levels out by itself. This only cancels rounding, except while draining.
+    this.drainSeconds = Math.max(0, this.drainSeconds - seconds);
+    sim.pullUp = pouring || spring ? 0 : setup.lake ? 0.25 : 0.08;
+    sim.pullDown = pouring || spring ? 0 : this.drainSeconds > 0 ? 1.2 : setup.source ? 0.25 : 0.08;
+    if (this.touchSeconds <= 0) sim.touch[3] = 0;
+    else this.touchSeconds -= seconds;
+
+    const { shading } = view;
+    shading.level.value = level;
+    shading.crest.value = level + (pouring ? 0.6 : 0.3);
+    shading.caustics.value = this.caustics ? 1 : 0;
+    const from = setup.source?.[1] ?? level + 2.4;
+    view.setStream((pouring && !this.paused) || setup.source ? [sim.hose[0], sim.hose[1]] : null, from, setup.source ? level : sim.bed.floorY);
+
+    const encoder = device.createCommandEncoder({ label: 'water-run' });
+    sim.encode(encoder, seconds, timing);
+    this.moving?.encode(encoder, seconds);
+    device.queue.submit([encoder.finish()]);
+    view.render(this.renderer, this.scene, camera, width, height, sim.ballCount);
+  }
+
+  dispose(): void {
+    this.scene.remove(this.group);
+    this.renderer.toneMappingExposure = this.plainExposure;
+    (this.scene as BackdropScene).backgroundNode = this.plainBackdrop;
+    this.view?.dispose();
+    this.moving?.dispose();
+    (this.sim as WaterSim | undefined)?.dispose();
+  }
+}

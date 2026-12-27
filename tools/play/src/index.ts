@@ -1,2 +1,2 @@
-export { mountPlayTool, type PlayHostContext } from './ui';
-export type { PlayModeController, PlayModeId } from './runtime/modeTypes';
+export { mountCloth } from './cloth';
+export { mountSquish } from './squish';

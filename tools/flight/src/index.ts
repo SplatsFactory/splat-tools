@@ -1,1 +1,1 @@
-export * from './ui';
+export { mountCamera } from './camera';

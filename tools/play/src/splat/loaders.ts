@@ -1,3 +1,5 @@
+import type { Quat4 } from '@splat-tools/contracts';
+import { turnCloud } from '@splat-tools/io';
 import type { GaussianSplatScene, SplatBounds } from './types';
 
 interface PlyProperty {
@@ -286,6 +288,7 @@ export function parsePlySplat(
   const maxScale = options.maxScale ?? 2.0;
   const header = parsePlyHeader(buffer);
   const { vertexCount, properties, format, headerEndIndex } = header;
+  const skyStart = skyStartOf(buffer, headerEndIndex, vertexCount);
 
   const propMap = new Map<string, PlyProperty>();
   for (const p of properties) {
@@ -443,6 +446,8 @@ export function parsePlySplat(
 
       const i3 = i * 3;
       const i4 = i * 4;
+      // Splats of a sky are as big as they need to be.
+      const limit = i < skyStart ? maxScale : Infinity;
 
       positions[i3] = readProp('x');
       positions[i3 + 1] = readProp('y');
@@ -465,9 +470,9 @@ export function parsePlySplat(
       opacities[i] = hasOpacity ? 1 / (1 + Math.exp(-readProp('opacity'))) : 0.95;
 
       if (hasScale) {
-        scales[i3] = Math.min(maxScale, Math.max(1e-4, Math.exp(readProp('scale_0'))));
-        scales[i3 + 1] = Math.min(maxScale, Math.max(1e-4, Math.exp(readProp('scale_1'))));
-        scales[i3 + 2] = Math.min(maxScale, Math.max(1e-4, Math.exp(readProp('scale_2'))));
+        scales[i3] = Math.min(limit, Math.max(1e-4, Math.exp(readProp('scale_0'))));
+        scales[i3 + 1] = Math.min(limit, Math.max(1e-4, Math.exp(readProp('scale_1'))));
+        scales[i3 + 2] = Math.min(limit, Math.max(1e-4, Math.exp(readProp('scale_2'))));
       } else {
         scales[i3] = 0.015;
         scales[i3 + 1] = 0.015;
@@ -520,7 +525,30 @@ export function parsePlySplat(
     scene = normalizeSplatScene(scene, { flipY: options.flipY ?? false });
   }
 
-  return scene;
+  return skyStart < vertexCount ? { ...part(scene, 0, skyStart), sky: part(scene, skyStart, vertexCount) } : scene;
+}
+
+/** Where the sky from the Sky page starts, which goes last in a file. */
+function skyStartOf(buffer: ArrayBuffer, headerEnd: number, vertexCount: number): number {
+  const header = new TextDecoder('latin1').decode(new Uint8Array(buffer, 0, headerEnd));
+  const [, start, count] = /^comment splats_fix_sky_v1 shell_start=(\d+) shell_count=(\d+)\s*$/m.exec(header) ?? [];
+  return Number(start) > 0 && Number(start) + Number(count) === vertexCount ? Number(start) : vertexCount;
+}
+
+/** Some of the splats of a scene, in the same memory. */
+function part(scene: GaussianSplatScene, from: number, to: number): GaussianSplatScene {
+  const cut = (values: Float32Array, size: number) => values.subarray(from * size, to * size);
+  const positions = cut(scene.positions, 3);
+  return {
+    ...scene,
+    count: to - from,
+    positions,
+    scales: cut(scene.scales, 3),
+    rotations: cut(scene.rotations, 4),
+    colors: cut(scene.colors, 3),
+    opacities: cut(scene.opacities, 1),
+    bounds: computeSplatBounds(positions)
+  };
 }
 
 /**
@@ -606,6 +634,11 @@ export function parseDotSplat(
   }
 
   return scene;
+}
+
+export function turnScene(scene: GaussianSplatScene, turn: Quat4): GaussianSplatScene {
+  const turned = turnCloud(scene, turn);
+  return { ...turned, bounds: computeSplatBounds(turned.positions), sky: scene.sky && turnScene(scene.sky, turn) };
 }
 
 /**
