@@ -1,5 +1,5 @@
 import type { Quat4 } from '@splat-tools/contracts';
-import { byteSourceFromBlob, sameTurn, streamTurnedPlyChunks, turnBoth, writeSplat } from '@splat-tools/io';
+import { besideStraight, byteSourceFromBlob, sameTurn, streamTurnedPlyChunks, turnBoth, writeSplat } from '@splat-tools/io';
 import { errorText, type OpenSplat, type SaveItem } from '@splat-tools/ui';
 import { turnScene } from '../../../tools/play/src/splat/loaders';
 import { isTurned, loadFlat } from '../../../tools/play/src/splat/openSplat';
@@ -9,28 +9,30 @@ import { download, fileName } from './files';
 import { popover } from './popover';
 import './menus.css';
 
+/** What a splat is called when it is saved, and the start of the name of everything that goes with it. */
+const savedName = (splat: OpenSplat, extension: string) => fileName(splat, isTurned(splat) ? 'straight' : '', extension);
+
 /** A splat as a file that looks here, and in other viewers, the way it is shown now. */
 async function splatFile(splat: OpenSplat, usual: Quat4): Promise<File> {
   const { file, turn } = splat;
   if (file && sameTurn(turn, usual)) return file;
   const [x, y, z, w] = usual;
   const by = turnBoth([-x, -y, -z, w], turn);
-  const name = (extension: string) => fileName(splat, isTurned(splat) ? 'straight' : '', extension);
   if (file && /\.ply$/i.test(file.name)) {
     try {
       const parts: BlobPart[] = [];
       for await (const part of streamTurnedPlyChunks(byteSourceFromBlob(file), by)) parts.push(part as BlobPart);
-      return new File(parts, name('ply'));
+      return new File(parts, savedName(splat, 'ply'));
     } catch (error) {
       // Not every PLY can be turned row by row.
       console.warn(error);
     }
   }
-  return new File([writeSplat(turnScene(await loadFlat(splat), by)) as BlobPart], name('splat'));
+  return new File([writeSplat(turnScene(await loadFlat(splat), by)) as BlobPart], savedName(splat, 'splat'));
 }
 
 const json = (splat: OpenSplat, what: string, data: unknown) =>
-  new File([JSON.stringify(data, null, 2)], fileName(splat, '', `${what}.json`), { type: 'application/json' });
+  new File([JSON.stringify(data, null, 2)], savedName(splat, `${what}.json`), { type: 'application/json' });
 
 /** The menu under Save: the splat, and what was made for it. */
 export function mountSaveMenu(hub: Hub, opener: HTMLButtonElement) {
@@ -44,7 +46,9 @@ export function mountSaveMenu(hub: Hub, opener: HTMLButtonElement) {
     const solid = async (wet: boolean) => {
       const shown = await showOpen(splat);
       const state = shown.solids.current;
-      return json(splat, wet ? 'water' : 'colliders', documentOf(shown, wet ? state : { ...state, water: [] }));
+      const data = documentOf(shown, wet ? state : { ...state, water: [] });
+      const kind = /\.ply$/i.test(splat.file?.name ?? '') ? 'ply' : 'splat';
+      return json(splat, wet ? 'water' : 'colliders', isTurned(splat) ? besideStraight(data, savedName(splat, kind)) : data);
     };
     return [
       { name: 'Splat', make: () => splatFile(splat, hub.usual) },
