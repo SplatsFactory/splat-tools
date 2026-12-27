@@ -50,6 +50,12 @@ export class SplatView {
   filming = false;
   /** Runs after every frame. */
   onDrawn: (() => void) | null = null;
+  /** Called if the graphics device is lost unexpectedly (not during `dispose`). */
+  onDeviceLost: ((message: string) => void) | null = null;
+  /** Overrides `splatCount` in `getPerf` while a lent mode (such as Water) draws its own splats. */
+  splatCountOverride: (() => number | null) | null = null;
+  /** Extra diagnostic fields merged into `getPerf`. */
+  extraPerf: (() => Record<string, unknown>) | null = null;
 
   private guest: Guest | null = null;
   private readonly bigger = new T.PerspectiveCamera();
@@ -64,8 +70,17 @@ export class SplatView {
   private last = 0;
   /** Pixels per CSS pixel while the camera rests, and when it last moved. */
   private readonly sharp: number;
+  private qualityScale = 1;
+  private qualityMaxRatio = 2;
+  private qualityMaxPixels = Infinity;
   private moved = -Infinity;
   private frame = 0;
+  private disposed = false;
+  private deviceLost = false;
+  private readonly onWebGlLost = (ev: Event) => {
+    ev.preventDefault();
+    this.notifyLost('The graphics device stopped.');
+  };
   private readonly timeDrawing: () => void;
   private readonly resize: ResizeObserver;
   private readonly raycaster = new T.Raycaster();
@@ -100,10 +115,38 @@ export class SplatView {
 
   async start(): Promise<void> {
     await this.renderer.init();
+    if (this.disposed) return;
     this.camera.coordinateSystem = this.renderer.coordinateSystem;
+    const dev = this.device;
+    if (dev) {
+      void dev.lost.then((info) => {
+        if (this.disposed || info.reason === 'destroyed') return;
+        this.notifyLost(info.message || 'The graphics device stopped.');
+      });
+    }
+    this.renderer.onDeviceLost = (info: { reason?: string | null; message?: string }) => {
+      if (this.disposed || info?.reason === 'destroyed') return;
+      this.notifyLost(info?.message || 'The graphics device stopped.');
+    };
+    this.canvas.addEventListener('webglcontextlost', this.onWebGlLost, false);
     this.resize.observe(this.view);
     this.fit();
     this.frame = requestAnimationFrame(this.tick);
+  }
+
+  private notifyLost(message: string): void {
+    if (this.disposed || this.deviceLost) return;
+    this.deviceLost = true;
+    cancelAnimationFrame(this.frame);
+    this.onDeviceLost?.(message);
+  }
+
+  /** Scales canvas pixel density smoothly for adaptive quality without rebuilding the renderer. */
+  setQualityScale(scale: number, maxRatio = 2, maxPixels = Infinity): void {
+    this.qualityScale = Math.max(0.35, Math.min(1, scale));
+    this.qualityMaxRatio = Math.max(0.5, maxRatio);
+    this.qualityMaxPixels = maxPixels;
+    this.wake();
   }
 
   /** The device, when the browser has one that can compute. */
@@ -262,12 +305,17 @@ export class SplatView {
 
   /** Pixels per CSS pixel for this frame. */
   private ratioAt(now: number): number {
+    if (this.filming) return this.sharp;
+    const area = Math.max(1, this.view.clientWidth * this.view.clientHeight);
+    let ratio = Math.min(this.sharp, this.qualityMaxRatio, this.sharp * this.qualityScale);
+    if (Number.isFinite(this.qualityMaxPixels)) ratio = Math.min(ratio, Math.sqrt(this.qualityMaxPixels / area));
     const { movingPixels = Infinity } = this.options;
-    if (this.filming || now - this.moved > REST_MS) return this.sharp;
-    return Math.min(this.sharp, Math.sqrt(movingPixels / (this.view.clientWidth * this.view.clientHeight)));
+    if (now - this.moved <= REST_MS) ratio = Math.min(ratio, Math.sqrt(movingPixels / area));
+    return Math.max(0.5, ratio);
   }
 
   private readonly tick = (now: number) => {
+    if (this.disposed || this.deviceLost) return;
     this.frame = requestAnimationFrame(this.tick);
     this.orbit.update();
     const { guest } = this;
@@ -304,11 +352,22 @@ export class SplatView {
 
   /** Commands every page with this view has. */
   commands(): Record<string, PageCommand> {
-    return perfCommands(() => ({ perf: this.perf, renderer: this.renderer, orbit: this.orbit, splatCount: this.splats?.sceneData.count ?? null }));
+    return perfCommands(() => ({
+      perf: this.perf,
+      renderer: this.renderer,
+      orbit: this.orbit,
+      splatCount: this.splatCountOverride ? this.splatCountOverride() : (this.splats?.sceneData.count ?? null),
+      extra: {
+        pixelRatio: +this.renderer.getPixelRatio().toFixed(2),
+        ...this.extraPerf?.()
+      }
+    }));
   }
 
   dispose(): void {
+    this.disposed = true;
     cancelAnimationFrame(this.frame);
+    this.canvas.removeEventListener('webglcontextlost', this.onWebGlLost);
     this.resize.disconnect();
     this.orbit.dispose();
     this.splats?.dispose();

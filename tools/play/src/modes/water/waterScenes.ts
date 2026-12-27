@@ -1,6 +1,7 @@
 import type { OpenSplat } from '@splat-tools/ui';
 import { getDemoFile, getPackedSplat } from '../../splat/demoScenes';
-import { DAM, loadFlat } from '../../splat/openSplat';
+import { DAM, SPRING, loadFlat } from '../../splat/openSplat';
+import type { PackedSplatCap } from '../../splat/packed';
 import type { GaussianSplatScene } from '../../splat/types';
 import { DAM_CREST, DAM_LAKE, DAM_METERS_PER_UNIT } from './damScene';
 import type { LakeShape } from './shoreBed';
@@ -56,7 +57,11 @@ export interface WaterSetup {
 const DAYLIGHT: Triple = [0.6, 0.76, 0.98];
 
 /** The water each example is known for, or null for a splat that has none of its own. `onPart` gets it with what there is of the splat so far. */
-export async function exampleWater(splat: OpenSplat, onPart?: (setup: WaterSetup) => void): Promise<WaterSetup | null> {
+export async function exampleWater(
+  splat: OpenSplat,
+  onPart?: (setup: WaterSetup) => void,
+  maxSplats: PackedSplatCap = Infinity
+): Promise<WaterSetup | null> {
   const { id, name } = splat;
   if (id === 'atelier') {
     return {
@@ -90,10 +95,11 @@ export async function exampleWater(splat: OpenSplat, onPart?: (setup: WaterSetup
       lipY: DAM_CREST.y,
       dropAt: [-0.3, -3.4]
     });
-    return setup(await getPackedSplat(DAM, name, 'dry', onPart && ((part) => onPart(setup(part)))));
+    return setup(await getPackedSplat(DAM, name, 'dry', onPart && ((part) => onPart(setup(part))), maxSplats));
   }
   if (id === 'spring') {
-    const [scene, heights] = await Promise.all([loadFlat(splat), getDemoFile('cedar-spring.beds')]);
+    const loadScene = splat.file ? loadFlat(splat) : getPackedSplat(SPRING, name, 'wet', undefined, maxSplats);
+    const [scene, heights] = await Promise.all([loadScene, getDemoFile('cedar-spring.beds')]);
     if (!heights) throw new Error(`${name} could not be loaded. Check the connection.`);
     return {
       name,

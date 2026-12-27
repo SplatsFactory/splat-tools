@@ -3,11 +3,21 @@ import type { ColliderDocumentV1 } from '@splat-tools/contracts';
 import { insideOutline } from '@splat-tools/io';
 import type { OpenSplat } from '@splat-tools/ui';
 import { loadFlat } from '../../splat/openSplat';
+import type { PackedSplatCap } from '../../splat/packed';
 import type { Guest, SplatView } from '../../splat/SplatView';
 import type { GaussianSplatScene } from '../../splat/types';
 import { isItself, showOpen, skyColor } from '../../splat/work';
 import { bedAt } from './bedMap';
 import { fileWaterSetup } from './fileWater';
+import {
+  FULL_WATER_BUDGET,
+  WATER_QUALITY_LEVELS,
+  WaterQualityGovernor,
+  readDeviceHints,
+  selectWaterBudget,
+  type WaterQualityProfile,
+  type WaterStartupBudget
+} from './waterQuality';
 import { exampleWater, type WaterSetup } from './waterScenes';
 import { WaterRun } from './WaterRun';
 
@@ -17,12 +27,20 @@ export interface OpenWater {
   readonly scale: number;
 }
 
+/** Chooses initial memory, grid, and splat prefix limits for the current browser and GPU. */
+export const waterBudgetFor = (device?: GPUDevice | null): WaterStartupBudget => selectWaterBudget(readDeviceHints(device));
+
 /**
  * The water that was marked in the open splat, else the water the example is known for, else null.
  * `onPart` gets it early, with what there is of a splat that is still loading.
  */
-export async function openWater(splat: OpenSplat, which = splat.work.water?.which, onPart?: (part: OpenWater) => void): Promise<OpenWater | null> {
-  const water = await readWater(splat, which, onPart);
+export async function openWater(
+  splat: OpenSplat,
+  which = splat.work.water?.which,
+  onPart?: (part: OpenWater) => void,
+  maxSplats: PackedSplatCap = Infinity
+): Promise<OpenWater | null> {
+  const water = await readWater(splat, which, onPart, maxSplats);
   return water && { ...water, setup: await underItsSky(splat, water.setup) };
 }
 
@@ -38,10 +56,17 @@ export async function underItsSky(splat: OpenSplat, setup: WaterSetup): Promise<
   return sky ? { ...setup, sky, outdoors: true } : setup;
 }
 
-async function readWater(splat: OpenSplat, which: string | null | undefined, onPart?: (part: OpenWater) => void): Promise<OpenWater | null> {
+async function readWater(
+  splat: OpenSplat,
+  which: string | null | undefined,
+  onPart?: (part: OpenWater) => void,
+  maxSplats: PackedSplatCap = Infinity
+): Promise<OpenWater | null> {
   const { water: own = [], metersPerUnit = 1 } = splat.work.solids?.current ?? {};
   if (!own.length) {
-    const setup = isItself(splat) ? await exampleWater(splat, onPart && !splat.file ? (part) => onPart({ setup: part, scale: 1 }) : undefined) : null;
+    const setup = isItself(splat)
+      ? await exampleWater(splat, onPart && !splat.file ? (part) => onPart({ setup: part, scale: 1 }) : undefined, maxSplats)
+      : null;
     return setup && { setup, scale: 1 };
   }
   const { cloud } = await showOpen(splat);
@@ -58,25 +83,77 @@ export class SplatWater implements Guest {
   readonly setup: WaterSetup;
   readonly scale: number;
   protected readonly run: WaterRun;
+  private readonly governor: WaterQualityGovernor;
+  private readonly initialLevel: number;
+  private lastTickMs = 0;
+  private wasFilming = false;
 
   /** Starts the way it was left, if it ran before. */
-  constructor(protected readonly view: SplatView, device: GPUDevice, { setup, scale }: OpenWater, left?: OpenSplat['work']['water']) {
+  constructor(
+    protected readonly view: SplatView,
+    device: GPUDevice,
+    { setup, scale }: OpenWater,
+    left?: OpenSplat['work']['water'],
+    budget: WaterStartupBudget = FULL_WATER_BUDGET
+  ) {
     this.setup = setup;
     this.scale = scale;
+    this.initialLevel = budget.initialLevel;
+    this.governor = new WaterQualityGovernor({ initialLevel: budget.initialLevel });
     view.lend(this);
-    this.run = new WaterRun(view.renderer, device, view.scene);
+    this.run = new WaterRun(view.renderer, device, view.scene, undefined, budget);
+    this.run.onSort = (ms, bytes, thread) => {
+      view.perf.add(thread === 'worker' ? 'sortWorker' : 'sort', ms);
+      view.perf.count('sorts');
+      view.perf.count('sortUploadBytes', bytes);
+    };
     try {
       this.run.show(setup);
-      if (!left) return;
-      this.run.setSun(left.sun);
-      if (left.depth !== null) this.run.startOver(left.depth * this.lengths);
+      if (left) {
+        this.run.setSun(left.sun);
+        if (left.depth !== null) this.run.startOver(left.depth * this.lengths);
+      }
+      this.wasFilming = view.filming;
+      this.applyProfile(this.wasFilming ? WATER_QUALITY_LEVELS[0] : this.governor.profile);
+      this.governor.warmup(performance.now());
+      view.splatCountOverride = () => this.run.activeSplatCount;
+      view.extraPerf = () => ({
+        qualityLevel: this.view.filming ? 0 : this.governor.currentLevel,
+        qualityFloor: this.governor.floorLevel
+      });
     } catch (error) {
       this.stop();
       throw error;
     }
   }
 
+  /** Switches immediately to full quality while recording, and restores adaptive quality afterward. */
+  setFilming(on: boolean): void {
+    if (on === this.wasFilming) return;
+    this.wasFilming = on;
+    if (on) {
+      this.applyProfile(WATER_QUALITY_LEVELS[0]);
+    } else {
+      this.applyProfile(this.governor.profile);
+      this.governor.warmup(performance.now());
+      this.lastTickMs = 0;
+    }
+  }
+
+  private applyProfile(profile: WaterQualityProfile): void {
+    this.view.setQualityScale(profile.pixelScale, profile.maxPixelRatio, profile.maxPixels);
+    this.run.applyQuality(profile, profile.level <= this.initialLevel);
+  }
+
   frame(dt: number, camera: THREE.PerspectiveCamera, width: number, height: number): void {
+    const filming = this.view.filming;
+    if (filming !== this.wasFilming) this.setFilming(filming);
+    const now = performance.now();
+    if (this.lastTickMs > 0 && !this.run.paused && !document.hidden && !filming) {
+      const next = this.governor.sample(now - this.lastTickMs, now);
+      if (next) this.applyProfile(next);
+    }
+    this.lastTickMs = now;
     this.run.frame(dt, camera, width, height);
   }
 
@@ -89,12 +166,15 @@ export class SplatWater implements Guest {
     view.lend(this);
     run.group.visible = true;
     run.light();
+    this.governor.warmup(performance.now());
+    this.lastTickMs = 0;
     return true;
   }
 
   /** Runs on in more of the same splat. */
   grow(splat: GaussianSplatScene): void {
     this.run.draw(splat);
+    this.governor.warmup(performance.now());
   }
 
   /** How much bigger the depth is than in the splat. A tap has none: there it says how far the tap is open. */
@@ -138,7 +218,11 @@ export class SplatWater implements Guest {
   };
 
   stop(): void {
+    const { view } = this;
+    view.splatCountOverride = null;
+    view.extraPerf = null;
+    view.setQualityScale(1, 2, Infinity);
     this.run.dispose();
-    this.view.takeBack();
+    view.takeBack();
   }
 }

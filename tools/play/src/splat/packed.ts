@@ -4,6 +4,30 @@ import type { GaussianSplatScene } from './types';
 /** Two versions of one place share a file: as it was scanned, and with its water taken out. */
 export type Version = 'wet' | 'dry';
 
+/**
+ * Limit on how many splats `PackedSplat` unpacks from a progressive file.
+ * - A finite number caps splats directly (always snapping to complete step boundaries).
+ * - `{ share, min, max }` computes `clamp(round(total * share), min, max)` from the file's
+ *   total splats for this version, so large scenes keep a usable share while staying bounded.
+ */
+export type PackedSplatCap =
+  | number
+  | {
+      readonly share: number;
+      readonly min: number;
+      readonly max: number;
+    };
+
+/** Resolves a numeric or share-based cap against a file's total splats for the chosen version. */
+export function resolvePackedCap(cap: PackedSplatCap, totalSplats: number): number {
+  if (typeof cap === 'number') return Number.isFinite(cap) ? Math.max(1, Math.floor(cap)) : Infinity;
+  const scaled = Math.round(totalSplats * cap.share);
+  return Math.max(1, Math.min(cap.max, Math.max(cap.min, scaled)));
+}
+
+/** Whether a cap stops before the end of a large progressive file. */
+export const isCapped = (cap: PackedSplatCap): boolean => typeof cap !== 'number' || Number.isFinite(cap);
+
 /** Bytes of the box that 256 splats share, and bytes of a splat. */
 const BOX = 48;
 const ROW = 16;
@@ -36,10 +60,14 @@ function readHeader(bytes: Uint8Array): Header | null {
  * in steps that each double what is there.
  */
 export class PackedSplat {
-  /** Whether all of it is in. */
+  /** Whether all requested steps are in. */
   whole = false;
+  /** Bytes from the start of the file needed to finish all requested steps, once the header is read. */
+  neededBytes: number | null = null;
   private header: Header | null = null;
+  private targetSteps = 0;
   private step = 0;
+  private readonly completedSteps: number[] = [];
   /** Rows read, and splats kept from them. */
   private row = 0;
   private count = 0;
@@ -51,7 +79,8 @@ export class PackedSplat {
 
   constructor(
     private readonly name: string,
-    private readonly version: Version
+    private readonly version: Version,
+    private readonly maxSplats: PackedSplatCap = Infinity
   ) {}
 
   /** Takes in the steps that are complete by now. `bytes` is the file from its start. Returns how many splats there are. */
@@ -59,7 +88,20 @@ export class PackedSplat {
     if (!this.header) {
       this.header = readHeader(bytes);
       if (!this.header) return 0;
-      const all = this.header.steps.reduce((sum, [both, wet, dry]) => sum + both + (this.version === 'wet' ? wet : dry), 0);
+      const total = this.header.steps.reduce((sum, [both, wet, dry]) => sum + both + (this.version === 'wet' ? wet : dry), 0);
+      const limit = resolvePackedCap(this.maxSplats, total);
+      let keepSteps = 0;
+      let all = 0;
+      let totalRows = 0;
+      for (const [both, wet, dry] of this.header.steps) {
+        const next = all + both + (this.version === 'wet' ? wet : dry);
+        if (keepSteps > 0 && next > limit) break;
+        keepSteps++;
+        all = next;
+        totalRows += both + wet + dry;
+      }
+      this.targetSteps = keepSteps;
+      this.neededBytes = this.header.rows + totalRows * ROW;
       this.positions = new Float32Array(all * 3);
       this.scales = new Float32Array(all * 3);
       this.rotations = new Float32Array(all * 4);
@@ -67,14 +109,15 @@ export class PackedSplat {
       this.opacities = new Float32Array(all);
     }
     const { steps, rows } = this.header;
-    for (; this.step < steps.length; this.step++) {
+    for (; this.step < this.targetSteps; this.step++) {
       const [both, wet, dry] = steps[this.step];
       if (bytes.length < rows + (this.row + both + wet + dry) * ROW) break;
       this.take(bytes, both, true);
       this.take(bytes, wet, this.version === 'wet');
       this.take(bytes, dry, this.version === 'dry');
+      this.completedSteps.push(this.count);
     }
-    this.whole = this.step === steps.length;
+    this.whole = this.step === this.targetSteps;
     return this.count;
   }
 
@@ -133,7 +176,8 @@ export class PackedSplat {
       rotations: this.rotations.subarray(0, count * 4),
       colors: this.colors.subarray(0, count * 3),
       opacities: this.opacities.subarray(0, count),
-      bounds: computeSplatBounds(positions)
+      bounds: computeSplatBounds(positions),
+      steps: [...this.completedSteps]
     };
   }
 }

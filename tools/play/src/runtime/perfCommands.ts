@@ -10,6 +10,8 @@ export interface PerfSource {
   readonly splatCount: number | null;
   /** Whether the GPU's compute passes are timed one by one. */
   readonly timesPasses?: boolean;
+  /** Optional extra diagnostic fields merged into `getPerf`. */
+  readonly extra?: Record<string, unknown>;
 }
 
 const backendOf = (renderer: WebGPURenderer) => renderer.backend as unknown as { trackTimestamp?: boolean; isWebGPUBackend?: boolean };
@@ -21,7 +23,7 @@ export function perfCommands(source: () => PerfSource): Record<string, PageComma
       about: 'Frame, sort and GPU times in ms since the last reset. GPU times need `?perf=1` in the address.',
       readOnly: true,
       run: () => {
-        const { perf, renderer, splatCount, timesPasses = false } = source();
+        const { perf, renderer, splatCount, timesPasses = false, extra } = source();
         const { trackTimestamp, isWebGPUBackend } = backendOf(renderer);
         return {
           backendKind: isWebGPUBackend ? 'webgpu' : 'webgl2',
@@ -29,6 +31,7 @@ export function perfCommands(source: () => PerfSource): Record<string, PageComma
           gpuPassTimings: timesPasses,
           gpuDrawTimings: trackTimestamp === true,
           msaaSamples: renderer.samples,
+          ...extra,
           ...perf.snapshot()
         };
       }

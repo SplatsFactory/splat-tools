@@ -22,6 +22,8 @@ const tell = (state: State, more: { share?: number; reason?: 'webgpu' | 'error' 
 };
 
 function fail(text: string, reason: 'webgpu' | 'error'): void {
+  root.classList.remove('running');
+  root.classList.add('failed');
   let note = root.querySelector('[role=alert]');
   if (!note) {
     note = root.appendChild(document.createElement('p'));

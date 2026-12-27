@@ -113,7 +113,15 @@ export class Falls implements MovingWater {
   private readonly sim: WaterSim;
   private written = 0;
 
-  constructor(renderer: WebGPURenderer, device: GPUDevice, sim: WaterSim, scan: GaussianSplatScene, spill: Spill, gravity: number) {
+  constructor(
+    renderer: WebGPURenderer,
+    device: GPUDevice,
+    sim: WaterSim,
+    scan: GaussianSplatScene,
+    spill: Spill,
+    gravity: number,
+    drops = DROPS
+  ) {
     this.device = device;
     this.sim = sim;
     const { wall } = spill;
@@ -125,9 +133,11 @@ export class Falls implements MovingWater {
       pace: Math.sqrt((drop / gravity) * (TUNED_GRAVITY / TUNED_DROP)),
       drop
     };
+    const dropCount = Math.max(4_000, Math.round(drops));
+    const sprayCount = Math.max(400, Math.round((SPRAY * dropCount) / DROPS));
     this.firstDrop = scan.count;
-    this.firstSpray = scan.count + DROPS;
-    const { scene, places } = withFallingSplats(scan, wall, this.fall);
+    this.firstSpray = scan.count + dropCount;
+    const { scene, places } = withFallingSplats(scan, wall, this.fall, dropCount, sprayCount);
     this.scene = scene;
     this.places = new THREE.DataTexture(places, PLACES_WIDTH, places.length / 4 / PLACES_WIDTH, THREE.RGBAFormat, THREE.FloatType);
     this.places.name = 'falls-places';
@@ -270,7 +280,13 @@ export class Falls implements MovingWater {
  * says where each one falls, in two texels: the lip and the way out, then how far along the edge, how
  * far down, how far out the wall is there and how it leans.
  */
-function withFallingSplats(scan: GaussianSplatScene, wall: SpillWall, { size, drop: tallest }: Fall): { scene: GaussianSplatScene; places: Float32Array } {
+function withFallingSplats(
+  scan: GaussianSplatScene,
+  wall: SpillWall,
+  { size, drop: tallest }: Fall,
+  drops = DROPS,
+  sprayTotal = SPRAY
+): { scene: GaussianSplatScene; places: Float32Array } {
   let seed = 7;
   const random = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -280,10 +296,10 @@ function withFallingSplats(scan: GaussianSplatScene, wall: SpillWall, { size, dr
   const turn = new THREE.Quaternion();
   const X = new THREE.Vector3(1, 0, 0);
   const Y = new THREE.Vector3(0, 1, 0);
-  const total = DROPS + SPRAY;
+  const total = drops + sprayTotal;
   const places = new Float32Array(Math.ceil((total * 2) / PLACES_WIDTH) * PLACES_WIDTH * 4);
   const scene = appendSplats(scan, total, (k) => {
-    const spray = k >= DROPS;
+    const spray = k >= drops;
     let share = 0;
     let column = 0;
     let height = 0;

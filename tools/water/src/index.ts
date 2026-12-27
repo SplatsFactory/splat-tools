@@ -40,9 +40,10 @@ import {
   type Page,
   type ToolHost
 } from '@splat-tools/ui';
-import { openWater, underItsSky, type OpenWater } from '../../play/src/modes/water/openWater';
+import { openWater, underItsSky, waterBudgetFor, type OpenWater } from '../../play/src/modes/water/openWater';
 import { customWaterSetup } from '../../play/src/modes/water/waterScenes';
 import { isTurned } from '../../play/src/splat/openSplat';
+import type { PackedSplatCap } from '../../play/src/splat/packed';
 import { SplatView } from '../../play/src/splat/SplatView';
 import { commit, showOpen, type Shown } from '../../play/src/splat/work';
 import { Marks, MARKS, marksOf, type Mark } from './marks';
@@ -97,7 +98,15 @@ const breathe = () => new Promise((done) => setTimeout(done, 30));
 export function mountWater(root: HTMLElement, host: ToolHost): Page {
   const splat = host.splat!;
   const frame = new Frame(root, { panel: PANEL, bar: row('Pause', 'Reset'), view: '<canvas class="wt-marks"></canvas>' }, { press, slide });
-  const view = new SplatView(frame.stage, frame.view, frame.canvas);
+  const view = new SplatView(frame.stage, frame.view, frame.canvas, { splatsOnly: true });
+  view.onDeviceLost = () => {
+    if (gone) return;
+    turns++;
+    stop();
+    const message = 'The graphics device stopped. Reload the page to try again.';
+    fail(message);
+    host.onStart?.(new Error(message));
+  };
 
   let gone = false;
   /** Counts what was started, so something slow cannot replace something newer. */
@@ -316,8 +325,8 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
    * What runs: the water that was marked, else the water the example is known for, else a flood over the floor.
    * `onPart` gets it early, with what there is of a splat that is still loading.
    */
-  async function choose(onPart: (part: OpenWater) => void): Promise<OpenWater> {
-    const water = await openWater(splat, waterId, onPart);
+  async function choose(onPart: (part: OpenWater) => void, maxSplats: PackedSplatCap): Promise<OpenWater> {
+    const water = await openWater(splat, waterId, onPart, maxSplats);
     if (!water || body()) shown ??= await showOpen(splat);
     return water ?? { setup: await underItsSky(splat, customWaterSetup(splat.name, need().cloud)), scale: 1 };
   }
@@ -349,6 +358,7 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
       throw new Error('Running water needs WebGPU: Chrome, or Safari 26 and later.');
     }
     const { device } = view;
+    const budget = waterBudgetFor(device);
     let begun = false;
     let settled: Promise<unknown> | null = null;
     const begin = (water: OpenWater) => {
@@ -356,7 +366,7 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
       if (begun) return running?.grow(water.setup.scene);
       stop();
       const { water: left } = splat.work;
-      running = new Running(view, device, water, left, look);
+      running = new Running(view, device, water, left, look, budget);
       // Back from another page it is the water it was, not water that starts over.
       if (left && !placed) settled = running.settle();
       keep(false);
@@ -365,7 +375,7 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
       refresh();
       host.onStart?.();
     };
-    const chosen = await choose(begin);
+    const chosen = await choose(begin, budget.maxPackedSplats);
     if (gone || mine !== turns) return;
     if (!begun) {
       say('Filling…');
@@ -717,6 +727,7 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
     canvas: () => frame.canvas,
     recording: (on) => {
       view.filming = on;
+      running?.setFilming(on);
     },
     look: lookNow,
     tryTurn: (by) => {

@@ -1,5 +1,5 @@
 import { parseDotSplat } from './loaders';
-import { PackedSplat, type Version } from './packed';
+import { isCapped, PackedSplat, type PackedSplatCap, type Version } from './packed';
 import { generateAtelierSplatStage } from './proceduralStage';
 import { DEFAULT_ATELIER_LAYOUT, type GaussianSplatScene } from './types';
 
@@ -94,13 +94,28 @@ interface Loading {
 }
 const packed = new Map<string, Loading>();
 
+const capKey = (cap: PackedSplatCap): string =>
+  typeof cap === 'number'
+    ? Number.isFinite(cap)
+      ? String(Math.max(1, Math.floor(cap)))
+      : 'all'
+    : `${cap.share}:${cap.min}:${cap.max}`;
+
 /** A packed splat, read once. Until all of it is there `onPart` gets what there is, the most visible splats first. */
-export function getPackedSplat(url: string, name: string, version: Version, onPart?: OnPart): Promise<GaussianSplatScene> {
-  const key = `${version} ${url}`;
+export function getPackedSplat(
+  url: string,
+  name: string,
+  version: Version,
+  onPart?: OnPart,
+  maxSplats: PackedSplatCap = Infinity
+): Promise<GaussianSplatScene> {
+  const capped = isCapped(maxSplats);
+  const key = capped ? `${version} ${capKey(maxSplats)} ${url}` : `${version} ${url}`;
   let splat = packed.get(key);
   if (!splat) {
     splat = { part: null, watch: new Set(), whole: Promise.resolve(null!) };
-    splat.whole = unpack(url, name, version, splat).catch((error) => {
+    const work = capped ? unpackPrefix(url, name, version, maxSplats, splat) : unpack(url, name, version, splat);
+    splat.whole = work.catch((error) => {
       packed.delete(key);
       console.error(error);
       throw new Error(`${name} could not be loaded. Check the connection.`);
@@ -112,6 +127,58 @@ export function getPackedSplat(url: string, name: string, version: Version, onPa
     if (splat.part) onPart(splat.part);
   }
   return splat.whole;
+}
+
+/** Streams only the progressive prefix needed for `maxSplats`, cancelling the download once complete. */
+async function unpackPrefix(
+  url: string,
+  name: string,
+  version: Version,
+  maxSplats: PackedSplatCap,
+  to: Loading
+): Promise<GaussianSplatScene> {
+  const controller = new AbortController();
+  const answer = await fetch(url, { credentials: 'same-origin', signal: controller.signal });
+  if (!answer.ok || !answer.body || answer.headers.get('content-type')?.includes('html')) throw new Error(`No file at ${url}`);
+  const splat = new PackedSplat(name, version, maxSplats);
+  const reader = answer.body.getReader();
+  let room = new Uint8Array(1 << 18);
+  let length = 0;
+  let shown = -PART_MS;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const limit = splat.neededBytes;
+      const take = limit !== null ? Math.min(value.length, Math.max(0, limit - length)) : value.length;
+      if (take > 0) {
+        if (length + take > room.length) {
+          const target = limit !== null ? Math.min(limit, Math.max(room.length * 2, length + take)) : Math.max(room.length * 2, length + take);
+          const more = new Uint8Array(target);
+          more.set(room.subarray(0, length));
+          room = more;
+        }
+        room.set(take === value.length ? value : value.subarray(0, take), length);
+        length += take;
+      }
+      const count = splat.read(room.subarray(0, length));
+      if (splat.whole) {
+        controller.abort();
+        void reader.cancel().catch(() => {});
+        break;
+      }
+      if (count > (to.part?.count ?? 0) && performance.now() - shown >= PART_MS) {
+        to.part = splat.scene;
+        for (const onPart of to.watch ?? []) onPart(to.part);
+        shown = performance.now();
+      }
+    }
+  } finally {
+    to.part = to.watch = null;
+  }
+  if (!splat.whole) splat.read(room.subarray(0, length));
+  if (!splat.whole) throw new Error(`${url} ends too early`);
+  return splat.scene;
 }
 
 async function unpack(url: string, name: string, version: Version, to: Loading): Promise<GaussianSplatScene> {

@@ -8,7 +8,7 @@ import type { GaussianSplatScene } from './types';
 /** Lake Summit Dam, with and without its water in one file (`packed.ts`). `scripts/pack-splat.mjs` makes it. */
 export const DAM = '/demos/lake-summit-dam.ply';
 /** Its water was taken out before it was packed, so both versions are the same. */
-const SPRING = '/demos/cedar-spring.ply';
+export const SPRING = '/demos/cedar-spring.ply';
 
 interface Example {
   /** Name in the demo folder. */

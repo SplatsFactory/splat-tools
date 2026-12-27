@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Node } from 'three/webgpu';
-import { Fn, If, cameraPosition, cameraProjectionMatrix, clamp, float, floor, fract, int, ivec2, length, mix, property, sampler, screenSize, select, sqrt, step, textureLoad, texture, uniform, varying, vec3, vec4 } from 'three/tsl';
+import { Discard, Fn, If, cameraPosition, cameraProjectionMatrix, clamp, float, floor, fract, int, ivec2, length, mix, property, sampler, screenSize, select, sqrt, step, textureLoad, texture, uniform, varying, vec3, vec4 } from 'three/tsl';
 import type { PlacedSplat } from '../../splat/WebGPUSplatMesh';
 import type { GaussianSplatScene } from '../../splat/types';
 import { appendSplats, type AddedSplat, type MovingWater } from './movingWater';
@@ -175,6 +175,9 @@ export class Spring implements MovingWater {
         .Else(() => {
           water.assign(dropWater({ p: world, eye, px: pixel, a, b, c, tau: vWater.z, tint: color }));
         });
+      If(water.w.lessThan(0.003), () => {
+        Discard();
+      });
       out.assign(water.xyz);
       hides.assign(water.w);
     });

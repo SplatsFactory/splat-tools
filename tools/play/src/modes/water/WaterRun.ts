@@ -10,6 +10,7 @@ import { buildShoreBed, type LakeShape } from './shoreBed';
 import { Spring } from './Spring';
 import { buildSpringBed, runSpring } from './springRun';
 import { gravityFor, type WaterSetup } from './waterScenes';
+import { FULL_WATER_BUDGET, WATER_QUALITY_LEVELS, pickStepCount, type WaterQualityProfile, type WaterStartupBudget } from './waterQuality';
 import { GRAVITY, WaterSim, smallestCell, type BallKind } from './WaterSim';
 import { WaterView, type WaterLook } from './WaterView';
 import { MAX_BALLS } from './waterWgsl';
@@ -79,9 +80,9 @@ function levelTable(map: BedMap, top: number): { levelFor(volume: number): numbe
 }
 
 /** Cells for a lake. A small pool gets fewer, or its waves would outrun them. */
-function lakeCells({ region: { minX, maxX, minZ, maxZ } }: LakeShape, gravity: number): number {
+function lakeCells({ region: { minX, maxX, minZ, maxZ } }: LakeShape, gravity: number, maxCells = CELLS): number {
   const side = Math.max(maxX - minX, maxZ - minZ);
-  return Math.max(FEWEST_CELLS, Math.min(CELLS, Math.floor(side / smallestCell(gravity))));
+  return Math.max(FEWEST_CELLS, Math.min(maxCells, Math.floor(side / smallestCell(gravity))));
 }
 
 /** Water running in one scene: the simulation, how it is drawn, and what is poured and dropped into it. */
@@ -105,6 +106,10 @@ export class WaterRun {
   private look!: WaterLook;
   private moving: MovingWater | null = null;
   private spring: Spring | null = null;
+  private scanSteps: readonly number[] | undefined;
+  private staticCount = 0;
+  private quality: WaterQualityProfile = WATER_QUALITY_LEVELS[0];
+  private keepAllLoaded = true;
   private table!: ReturnType<typeof levelTable>;
   private touchSeconds = 0;
   private drainSeconds = 0;
@@ -118,16 +123,18 @@ export class WaterRun {
     private readonly renderer: WebGPURenderer,
     private readonly device: GPUDevice,
     private readonly scene: THREE.Scene,
-    private readonly splatOptions: WebGPUSplatOptions = { depthBias: 0.00018, renderOrder: 20 }
+    private readonly splatOptions: WebGPUSplatOptions = { depthBias: 0.00018, renderOrder: 20 },
+    private readonly budget: WaterStartupBudget = FULL_WATER_BUDGET
   ) {
     this.group.name = 'WaterRun';
     scene.add(this.group);
     this.plainExposure = renderer.toneMappingExposure;
     this.plainBackdrop = (scene as BackdropScene).backgroundNode ?? null;
+    this.quality = WATER_QUALITY_LEVELS[budget.initialLevel] ?? WATER_QUALITY_LEVELS[0];
   }
 
   show(next: WaterSetup): void {
-    const { renderer, device } = this;
+    const { renderer, device, budget } = this;
     this.setup = next;
     this.depth = next.depth;
     const { lake } = next;
@@ -135,20 +142,20 @@ export class WaterRun {
     const gravity = gravityFor(next);
     const water = source && runSpring(source.shape, source.beds);
     const bed = lake
-      ? buildShoreBed(lake, lakeCells(lake, gravity))
+      ? buildShoreBed(lake, lakeCells(lake, gravity, budget.maxLakeCells))
       : source && water
-        ? buildSpringBed(source.shape, source.beds, water.strikes, SPRING_CELLS)
-        : buildBedMap(next.scene, { cells: CELLS });
+        ? buildSpringBed(source.shape, source.beds, water.strikes, Math.min(SPRING_CELLS, budget.maxSpringCells))
+        : buildBedMap(next.scene, { cells: Math.min(CELLS, budget.maxLakeCells) });
     const old = this.sim as WaterSim | undefined;
     const sim = (this.sim = new WaterSim(
       renderer,
       device,
       bed,
       lake
-        ? { gravity, openBorder: next.openBorder ?? 0.7, breeze: next.breeze ?? 0, ballScale: next.ballScale ?? 0.45 }
+        ? { gravity, openBorder: next.openBorder ?? 0.7, breeze: next.breeze ?? 0, ballScale: next.ballScale ?? 0.45, causticTexels: budget.causticTexels }
         : source
-          ? { breeze: 0.4, ballScale: 0.4 }
-          : {}
+          ? { breeze: 0.4, ballScale: 0.4, causticTexels: budget.causticTexels }
+          : { causticTexels: budget.causticTexels }
     ));
     const base: Omit<WaterLook, 'sky'> = lake ? { ...LAKE_LOOK, gravity, shore: lake.shore } : source ? SPRING_LOOK : ROOM_LOOK;
     sim.lightsBed = next.look?.clear ?? !lake;
@@ -184,13 +191,15 @@ export class WaterRun {
 
   /** Draws this water in a splat. The water runs on when more of the same splat takes its place. */
   draw(splat: GaussianSplatScene): void {
-    const { renderer, device, sim, setup } = this;
+    const { renderer, device, sim, setup, budget } = this;
     const old = this.moving;
     const spill = setup.lake?.spill;
-    const falls = spill ? new Falls(renderer, device, sim, splat, spill, gravityFor(setup)) : null;
+    const falls = spill ? new Falls(renderer, device, sim, splat, spill, gravityFor(setup), budget.fallsDrops) : null;
     if (falls) falls.heavy = setup.heavy ?? 1;
     this.moving = this.spring ?? falls;
-    const look: WaterLook = { ...this.look, moving: this.moving ?? undefined };
+    this.scanSteps = splat.steps;
+    this.staticCount = splat.count;
+    const look: WaterLook = { ...this.look, moving: this.moving ?? undefined, staticCount: splat.count };
     const drawn = this.moving?.scene ?? splat;
     if (this.view) {
       this.view.use(sim, look, drawn);
@@ -200,7 +209,32 @@ export class WaterRun {
       this.view.splats.onSort = (...args) => this.onSort?.(...args);
       this.group.add(this.view.group);
     }
+    this.applyQuality(this.quality, this.keepAllLoaded);
     old?.dispose();
+  }
+
+  /** Applies runtime quality limits without rebuilding GPU textures or shaders. */
+  applyQuality(profile: WaterQualityProfile, keepAllLoaded = profile.level <= this.budget.initialLevel): void {
+    this.quality = profile;
+    this.keepAllLoaded = keepAllLoaded;
+    if (this.sim) this.sim.causticEvery = profile.causticEvery;
+    if (!this.view) return;
+    const scanLimit = pickStepCount(this.scanSteps, this.staticCount, profile.splatShare, keepAllLoaded);
+    const mirrorBase = Math.min(this.look.mirrorSplats ?? this.staticCount, this.staticCount);
+    const mirrorLimit = Math.max(20_000, Math.min(mirrorBase, Math.round(mirrorBase * profile.mirrorSplatShare)));
+    this.view.setQuality({
+      belowScale: profile.belowScale,
+      mirrorScale: profile.mirrorScale,
+      mirrorEvery: profile.mirrorEvery,
+      maxRadiusPx: profile.maxRadiusPx,
+      scanLimit,
+      tailStart: this.staticCount,
+      mirrorLimit
+    });
+  }
+
+  get activeSplatCount(): number | null {
+    return this.view?.splats.activeCount ?? null;
   }
 
   startOver(depth?: number): void {

@@ -933,10 +933,11 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
     const { device } = view;
     if (!device) throw new Error('Running water needs WebGPU: Chrome, or Safari 26 and later.');
     await seen(device);
-    const { openWater, SplatWater } = await import('../../play/src/modes/water/openWater');
-    const made = await openWater(splat);
+    const { openWater, SplatWater, waterBudgetFor } = await import('../../play/src/modes/water/openWater');
+    const budget = waterBudgetFor(device);
+    const made = await openWater(splat, undefined, undefined, budget.maxPackedSplats);
     if (gone || !made) return;
-    water = new SplatWater(view, device, made, splat.work.water);
+    water = new SplatWater(view, device, made, splat.work.water, budget);
     if (!(await water.settle())) return;
     // Water is solid to what is drawn after it, and the path has to show through it.
     for (const material of [line.material, plane.material, target.material, spotLook[1]]) material.depthTest = false;
@@ -976,6 +977,7 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
     canvas: () => frame.canvas,
     recording(on) {
       view.filming = on;
+      water?.setFilming(on);
       // A path with two ends is filmed from its start. Overview is filmed as it is.
       const begin = () => {
         if (view.filming && stand !== 'overview' && path && hasViews(path) && rideable()) run('reset');

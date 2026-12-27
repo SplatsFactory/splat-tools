@@ -96,6 +96,29 @@ describe('a packed splat', () => {
     expect(splat.whole).toBe(false);
   });
 
+  it('stops at a complete step within maxSplats and reports neededBytes and steps', () => {
+    const splat = new PackedSplat('Test', 'wet', 35_000);
+    expect(splat.read(packed)).toBeGreaterThan(20_000);
+    expect(splat.scene.count).toBeLessThan(35_000);
+    expect(splat.whole).toBe(true);
+    expect(splat.neededBytes).not.toBeNull();
+    expect(splat.neededBytes!).toBeLessThan(packed.length);
+    expect(splat.scene.steps).toEqual([splat.scene.count]);
+    // Reading just `neededBytes` finishes identically.
+    const prefix = new PackedSplat('Test', 'wet', 35_000);
+    prefix.read(packed.subarray(0, splat.neededBytes!));
+    expect(prefix.whole).toBe(true);
+    expect(prefix.scene.count).toBe(splat.scene.count);
+  });
+
+  it('supports share-based caps relative to the file total', () => {
+    const splat = new PackedSplat('Test', 'wet', { share: 0.6, min: 10_000, max: 40_000 });
+    splat.read(packed);
+    expect(splat.whole).toBe(true);
+    expect(splat.scene.count).toBeGreaterThan(20_000);
+    expect(splat.scene.count).toBeLessThan(40_000);
+  });
+
   it('says so when it is another file', () => {
     expect(() => read('wet', rows(200, 4))).toThrow('Not a packed splat');
   });

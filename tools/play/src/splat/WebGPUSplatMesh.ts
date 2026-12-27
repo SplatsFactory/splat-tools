@@ -20,6 +20,7 @@ import {
   min,
   normalize,
   positionLocal,
+  property,
   select,
   sqrt,
   textureLoad,
@@ -56,9 +57,16 @@ export interface SplatShading {
   shade?(world: Node<'vec3'>, color: Node<'vec3'>): Node<'vec3'>;
 }
 
+export interface SharedSplatData {
+  readonly texture: THREE.DataTexture;
+  readonly widthShift: number;
+}
+
 export interface WebGPUSplatOptions {
   /** Per-pixel lighting and clipping. */
   shading?: SplatShading;
+  /** Reuse an existing mesh's packed splat data texture (for a prefix view such as water reflections). */
+  sharedData?: SharedSplatData;
   /** Multiplier on splat covariance scales (default 1.0). */
   splatScale?: number;
   /** Multiplier on splat opacity (default 1.0). */
@@ -102,6 +110,7 @@ export class WebGPUSplatMesh {
   private orderAttr!: THREE.InstancedBufferAttribute;
   private dataTexture!: THREE.DataTexture;
   private dataWidthShift = 12;
+  private ownsDataTexture = true;
   private readonly maxTextureSize: number;
   private readonly shading: SplatShading | null;
 
@@ -122,9 +131,24 @@ export class WebGPUSplatMesh {
   private readonly tmpCamPos = new THREE.Vector3();
   private lastSortMs = 0;
 
-  /** Bytes uploaded after every re-sort: one `uint32` index per splat. */
+  /** Bytes uploaded after every re-sort: one `uint32` index per active splat. */
   public get sortUploadBytes(): number {
-    return this.sceneData.count * 4;
+    return this.sorter.activeCount * 4;
+  }
+
+  /** Number of splats currently drawn. */
+  public get activeCount(): number {
+    return this.sorter.activeCount;
+  }
+
+  /** Increments every time the draw order changes. */
+  public get orderVersion(): number {
+    return this.sorter.version;
+  }
+
+  /** Packed GPU data texture for sharing with a prefix mesh (e.g. water reflections). */
+  public get sharedData(): SharedSplatData {
+    return { texture: this.dataTexture, widthShift: this.dataWidthShift };
   }
 
   /** Called after each re-sort with how long it took, where it ran, and the bytes it uploads. */
@@ -152,7 +176,7 @@ export class WebGPUSplatMesh {
     this.geometry.setAttribute('position', new THREE.BufferAttribute(quadPos, 3));
     this.geometry.setIndex([0, 1, 2, 0, 2, 3]);
 
-    this.bindScene(sceneData);
+    this.bindScene(sceneData, options.sharedData);
     this.material = this.createMaterial();
 
     this.mesh = new THREE.Mesh(this.geometry, this.material);
@@ -163,22 +187,29 @@ export class WebGPUSplatMesh {
     this.mesh.receiveShadow = false;
   }
 
-  /** Uploads a scene's static splat data and starts a sorter for it. */
-  private bindScene(sceneData: GaussianSplatScene): void {
-    const packed = packSplatData(sceneData, this.maxTextureSize);
-    const texture = new THREE.DataTexture(
-      packed.data,
-      packed.width,
-      packed.height,
-      THREE.RGBAFormat,
-      THREE.FloatType
-    );
-    texture.minFilter = THREE.NearestFilter;
-    texture.magFilter = THREE.NearestFilter;
-    texture.generateMipmaps = false;
-    texture.needsUpdate = true;
-    this.dataTexture = texture;
-    this.dataWidthShift = packed.widthShift;
+  /** Uploads a scene's static splat data (or reuses a shared texture) and starts a sorter for it. */
+  private bindScene(sceneData: GaussianSplatScene, sharedData?: SharedSplatData): void {
+    if (sharedData) {
+      this.dataTexture = sharedData.texture;
+      this.dataWidthShift = sharedData.widthShift;
+      this.ownsDataTexture = false;
+    } else {
+      const packed = packSplatData(sceneData, this.maxTextureSize);
+      const texture = new THREE.DataTexture(
+        packed.data,
+        packed.width,
+        packed.height,
+        THREE.RGBAFormat,
+        THREE.FloatType
+      );
+      texture.minFilter = THREE.NearestFilter;
+      texture.magFilter = THREE.NearestFilter;
+      texture.generateMipmaps = false;
+      texture.needsUpdate = true;
+      this.dataTexture = texture;
+      this.dataWidthShift = packed.widthShift;
+      this.ownsDataTexture = true;
+    }
 
     this.sorter = new SplatDepthSorter(sceneData.positions, sceneData.count);
     this.sorter.onSorted = (ms, thread) => {
@@ -382,23 +413,22 @@ export class WebGPUSplatMesh {
       return select(culled, vec4(0.0, 0.0, 2.0, 1.0), outPos);
     })();
 
-    material.colorNode =
-      shading?.shade && vWorld
-        ? Fn(() => shading.shade!(vWorld, vColorOpacity.xyz))()
-        : vColorOpacity.xyz;
-
-    material.opacityNode = Fn(() => {
+    const splatAlpha = property('float', 'splatAlpha');
+    material.colorNode = Fn(() => {
+      // Reject quad corners and near-invisible tails before running mode shading and texture lookups.
       const r2 = dot(vQuad, vQuad);
       If(r2.greaterThan(7.84), () => {
         Discard();
       });
-      const gauss = exp(float(-0.5).mul(r2));
-      const alpha = vColorOpacity.w.mul(gauss);
+      const alpha = vColorOpacity.w.mul(exp(float(-0.5).mul(r2)));
       If(alpha.lessThan(0.008), () => {
         Discard();
       });
-      return clamp(alpha, 0.0, 0.995);
+      splatAlpha.assign(alpha);
+      return shading?.shade && vWorld ? shading.shade(vWorld, vColorOpacity.xyz) : vColorOpacity.xyz;
     })();
+
+    material.opacityNode = clamp(splatAlpha, 0.0, 0.995);
 
     return material;
   }
@@ -445,26 +475,38 @@ export class WebGPUSplatMesh {
       [this.tmpCamPos.x, this.tmpCamPos.y, this.tmpCamPos.z],
       forceSort,
     );
-    if (orderChanged) this.orderAttr.needsUpdate = true;
+    if (orderChanged) {
+      this.geometry.instanceCount = this.sorter.activeCount;
+      this.orderAttr.needsUpdate = true;
+    }
   }
 
   /**
    * Hot-swaps the loaded Gaussian Splat scene (e.g. after dropping a `.ply` / `.splat` file).
    */
-  public setScene(sceneData: GaussianSplatScene): void {
-    const oldTexture = this.dataTexture;
+  public setScene(sceneData: GaussianSplatScene, sharedData?: SharedSplatData): void {
+    const oldTexture = this.ownsDataTexture ? this.dataTexture : null;
     const oldMaterial = this.material;
     this.sorter.dispose();
 
     this.sceneData = sceneData;
-    this.bindScene(sceneData);
+    this.bindScene(sceneData, sharedData);
     // The texture size is baked into the shader, so each scene gets its own material.
     this.material = this.createMaterial();
     this.mesh.material = this.material;
     this.mesh.name = `WebGPUSplatMesh(${sceneData.name})`;
 
     oldMaterial.dispose();
-    oldTexture.dispose();
+    oldTexture?.dispose();
+  }
+
+  /** Trims active drawn splats to `[0 .. scanLimit)` plus `[tailStart .. count)` without re-uploading the data texture. */
+  public setDrawRange(scanLimit: number, tailStart = this.sceneData.count): void {
+    this.sorter.setDrawRange(scanLimit, tailStart);
+  }
+
+  public setMaxRadiusPx(px: number): void {
+    this.uMaxRadiusPx.value = px;
   }
 
   public setSplatScale(scale: number): void {
@@ -487,6 +529,6 @@ export class WebGPUSplatMesh {
     this.sorter.dispose();
     this.geometry.dispose();
     this.material.dispose();
-    this.dataTexture.dispose();
+    if (this.ownsDataTexture) this.dataTexture.dispose();
   }
 }

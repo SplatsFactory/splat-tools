@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { Vec3 } from '@splat-tools/contracts';
 import type { Look, OpenSplat } from '@splat-tools/ui';
 import { SplatWater, type OpenWater } from '../../play/src/modes/water/openWater';
+import { FULL_WATER_BUDGET, type WaterStartupBudget } from '../../play/src/modes/water/waterQuality';
 import type { BallKind } from '../../play/src/modes/water/WaterSim';
 import type { SplatView } from '../../play/src/splat/SplatView';
 
@@ -25,9 +26,10 @@ export class Running extends SplatWater {
     water: OpenWater,
     left: OpenSplat['work']['water'],
     /** Where to look from. Without it from where the water looks good. */
-    look: Look | null
+    look: Look | null,
+    budget: WaterStartupBudget = FULL_WATER_BUDGET
   ) {
-    super(view, device, water, left);
+    super(view, device, water, left, budget);
     const { setup, scale } = water;
     const own = (v: readonly number[]) => v.map((n) => n / scale) as unknown as Vec3;
     const { bed, size: [w, d] } = this.run.sim;

@@ -8,6 +8,8 @@ export type SplatSortRequest =
       id: number;
       forward: [number, number, number];
       camPos: [number, number, number];
+      scanLimit: number;
+      tailStart: number;
       /** Reused `Uint32Array` storage for the result, handed back and forth by transfer. */
       buffer: ArrayBuffer;
     };
@@ -15,6 +17,7 @@ export type SplatSortRequest =
 export interface SplatSortResult {
   type: 'sorted';
   id: number;
+  active: number;
   buffer: ArrayBuffer;
   /** Time the sort took in the worker, in ms. */
   ms: number;
@@ -38,11 +41,21 @@ scope.onmessage = (ev) => {
     return;
   }
   const start = performance.now();
+  let active = count;
   if (positions && scratch) {
-    sortSplatOrder(positions, count, msg.forward, msg.camPos, scratch, new Uint32Array(msg.buffer));
+    active = sortSplatOrder(
+      positions,
+      count,
+      msg.forward,
+      msg.camPos,
+      scratch,
+      new Uint32Array(msg.buffer),
+      msg.scanLimit,
+      msg.tailStart
+    );
   }
   scope.postMessage(
-    { type: 'sorted', id: msg.id, buffer: msg.buffer, ms: performance.now() - start },
+    { type: 'sorted', id: msg.id, active, buffer: msg.buffer, ms: performance.now() - start },
     [msg.buffer]
   );
 };

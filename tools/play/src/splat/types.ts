@@ -28,6 +28,8 @@ export interface GaussianSplatScene {
   readonly bounds: SplatBounds;
   /** The sky it was given. Kept apart, since it is no part of the place: nothing lands on it, and it says nothing about the size. */
   readonly sky?: GaussianSplatScene;
+  /** Cumulative splat counts at complete progressive steps (from `PackedSplat`), for spatial-safe runtime trimming. */
+  readonly steps?: readonly number[];
 }
 
 /**

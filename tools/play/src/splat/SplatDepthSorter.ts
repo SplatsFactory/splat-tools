@@ -14,6 +14,10 @@ type Vec3 = readonly [number, number, number];
  */
 export class SplatDepthSorter {
   readonly count: number;
+  /** Active sorted splats currently written at the start of `order`. */
+  activeCount: number;
+  /** Increments each time `order` receives a new sort result. */
+  version = 0;
   /** Splat indices, farthest first. Updated in place; `update()` reports when it changed. */
   readonly order: Uint32Array;
   /** Called after each sort with its duration and where it ran. */
@@ -21,6 +25,9 @@ export class SplatDepthSorter {
 
   private readonly positions: Float32Array;
   private scratch: SplatOrderScratch | null = null;
+  private scanLimit: number;
+  private tailStart: number;
+  private rangeDirty = false;
 
   private worker: Worker | null = null;
   private workerBusy = false;
@@ -40,10 +47,24 @@ export class SplatDepthSorter {
 
   constructor(positions: Float32Array, count: number, options: { useWorker?: boolean } = {}) {
     this.count = count;
+    this.activeCount = count;
+    this.scanLimit = count;
+    this.tailStart = count;
     this.positions = positions;
     this.order = new Uint32Array(count);
     for (let i = 0; i < count; i++) this.order[i] = i;
     if (options.useWorker !== false && count > 0) this.startWorker();
+  }
+
+  /** Restricts sorting to `[0 .. scanLimit)` plus `[tailStart .. count)`. */
+  setDrawRange(scanLimit: number, tailStart = this.count): void {
+    const nextScan = Math.max(0, Math.min(scanLimit, tailStart, this.count));
+    const nextTail = Math.max(nextScan, Math.min(tailStart, this.count));
+    if (nextScan === this.scanLimit && nextTail === this.tailStart) return;
+    this.scanLimit = nextScan;
+    this.tailStart = nextTail;
+    this.rangeDirty = true;
+    if (this.hasSorted && this.worker && !this.workerBusy) this.requestWorkerSort();
   }
 
   private startWorker(): void {
@@ -77,12 +98,16 @@ export class SplatDepthSorter {
     this.workerBusy = false;
     this.spareBuffer = result.buffer;
     if (result.id >= this.minValidId) {
-      this.order.set(new Uint32Array(result.buffer));
+      this.activeCount = result.active;
+      this.order.set(new Uint32Array(result.buffer, 0, result.active));
       this.orderChanged = true;
+      this.version++;
+      // Main-thread scratch is only needed for the initial sort before the worker takes over.
+      this.scratch = null;
       this.onSorted?.(result.ms, 'worker');
     }
-    // The camera kept moving while the worker was busy: sort again for where it is now.
-    if (this.movedSince(this.wantDir, this.wantPos)) this.requestWorkerSort();
+    // The camera kept moving (or draw range changed) while the worker was busy: sort again.
+    if (this.rangeDirty || this.movedSince(this.wantDir, this.wantPos)) this.requestWorkerSort();
   }
 
   private movedSince(dir: Vec3, pos: Vec3): boolean {
@@ -99,6 +124,7 @@ export class SplatDepthSorter {
   private requestWorkerSort(): void {
     if (!this.worker || this.workerBusy || !this.spareBuffer) return;
     this.hasSorted = true;
+    this.rangeDirty = false;
     this.sortedDir = this.wantDir;
     this.sortedPos = this.wantPos;
     this.workerBusy = true;
@@ -109,6 +135,8 @@ export class SplatDepthSorter {
       id: ++this.requestId,
       forward: [this.wantDir[0], this.wantDir[1], this.wantDir[2]],
       camPos: [this.wantPos[0], this.wantPos[1], this.wantPos[2]],
+      scanLimit: this.scanLimit,
+      tailStart: this.tailStart,
       buffer
     };
     this.worker.postMessage(request, [buffer]);
@@ -116,15 +144,27 @@ export class SplatDepthSorter {
 
   private sortNow(): void {
     this.hasSorted = true;
+    this.rangeDirty = false;
     this.sortedDir = this.wantDir;
     this.sortedPos = this.wantPos;
     // Any worker result still in flight is for an older pose.
     this.minValidId = this.requestId + 1;
     this.scratch ??= createSplatOrderScratch(this.count);
     const start = performance.now();
-    sortSplatOrder(this.positions, this.count, this.wantDir, this.wantPos, this.scratch, this.order);
+    this.activeCount = sortSplatOrder(
+      this.positions,
+      this.count,
+      this.wantDir,
+      this.wantPos,
+      this.scratch,
+      this.order,
+      this.scanLimit,
+      this.tailStart
+    );
     this.orderChanged = true;
+    this.version++;
     this.onSorted?.(performance.now() - start, 'main');
+    if (this.worker) this.scratch = null;
   }
 
   /**
@@ -141,8 +181,8 @@ export class SplatDepthSorter {
 
     // The first sort of a scene also runs here, so the first frame is already ordered.
     if (force || !this.hasSorted || !this.worker) {
-      if (force || this.movedSince(this.wantDir, this.wantPos)) this.sortNow();
-    } else if (this.movedSince(this.wantDir, this.wantPos)) {
+      if (force || this.rangeDirty || this.movedSince(this.wantDir, this.wantPos)) this.sortNow();
+    } else if (this.rangeDirty || this.movedSince(this.wantDir, this.wantPos)) {
       this.requestWorkerSort();
     }
 

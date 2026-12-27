@@ -21,6 +21,9 @@ export function createSplatOrderScratch(count: number): SplatOrderScratch {
  * Writes splat indices into `order`, farthest first, by distance along `forward` from `camPos`.
  * Splats in the same depth bucket keep their original relative order.
  *
+ * When `scanLimit < tailStart`, only indices `[0 .. scanLimit)` and `[tailStart .. count)` are sorted,
+ * writing `scanLimit + (count - tailStart)` entries to the front of `order`.
+ *
  * @param positions xyz per splat.
  * @param forward Camera forward unit vector in world space (pointing into the scene).
  */
@@ -30,32 +33,53 @@ export function sortSplatOrder(
   forward: readonly [number, number, number],
   camPos: readonly [number, number, number],
   scratch: SplatOrderScratch,
-  order: Uint32Array
-): void {
-  if (count === 0) return;
+  order: Uint32Array,
+  scanLimit = count,
+  tailStart = count
+): number {
+  const head = Math.max(0, Math.min(scanLimit, tailStart, count));
+  const tail = Math.max(head, Math.min(tailStart, count));
+  const active = head + (count - tail);
+  if (active === 0) return 0;
   const [fx, fy, fz] = forward;
   const [px, py, pz] = camPos;
   const { depths, buckets, histogram } = scratch;
 
   let minD = Infinity;
   let maxD = -Infinity;
-  for (let i = 0; i < count; i++) {
-    const i3 = i * 3;
-    const d =
-      (positions[i3] - px) * fx + (positions[i3 + 1] - py) * fy + (positions[i3 + 2] - pz) * fz;
-    depths[i] = d;
-    if (d < minD) minD = d;
-    if (d > maxD) maxD = d;
+  const measureRange = (from: number, to: number) => {
+    for (let i = from; i < to; i++) {
+      const i3 = i * 3;
+      const d =
+        (positions[i3] - px) * fx + (positions[i3 + 1] - py) * fy + (positions[i3 + 2] - pz) * fz;
+      depths[i] = d;
+      if (d < minD) minD = d;
+      if (d > maxD) maxD = d;
+    }
+  };
+  if (head === tail) {
+    measureRange(0, count);
+  } else {
+    measureRange(0, head);
+    measureRange(tail, count);
   }
 
   // Largest depth lands in bucket 0, so ascending buckets are back-to-front.
   histogram.fill(0);
   const span = maxD - minD;
   const invSpan = span > 1e-6 ? 65535 / span : 0;
-  for (let i = 0; i < count; i++) {
-    const b = Math.min(65535, Math.max(0, ((maxD - depths[i]) * invSpan) | 0));
-    buckets[i] = b;
-    histogram[b]++;
+  const bucketRange = (from: number, to: number) => {
+    for (let i = from; i < to; i++) {
+      const b = Math.min(65535, Math.max(0, ((maxD - depths[i]) * invSpan) | 0));
+      buckets[i] = b;
+      histogram[b]++;
+    }
+  };
+  if (head === tail) {
+    bucketRange(0, count);
+  } else {
+    bucketRange(0, head);
+    bucketRange(tail, count);
   }
 
   let sum = 0;
@@ -65,7 +89,11 @@ export function sortSplatOrder(
     sum += c;
   }
 
-  for (let i = 0; i < count; i++) {
-    order[histogram[buckets[i]]++] = i;
+  if (head === tail) {
+    for (let i = 0; i < count; i++) order[histogram[buckets[i]]++] = i;
+  } else {
+    for (let i = 0; i < head; i++) order[histogram[buckets[i]]++] = i;
+    for (let i = tail; i < count; i++) order[histogram[buckets[i]]++] = i;
   }
+  return active;
 }
