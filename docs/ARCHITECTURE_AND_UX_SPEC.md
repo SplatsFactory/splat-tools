@@ -11,7 +11,7 @@
 | Property | Owner / Repo | Role |
 | --- | --- | --- |
 | **`monroes.space`** | `StoneHub/monroe.space` | Pure, fast 3D Gaussian splat gallery (zero workbench UI). Links to Tools & Native App. |
-| **`tools.monroes.space`** | `SplatsFactory/splat-tools` *(this repo)* | Local-first browser utilities: `/merge` (Align & Merge v2), `/flight` (Flight Studio), `/inspect` (Inspector & Converter). |
+| **`tools.monroes.space`** | `SplatsFactory/splat-tools` *(this repo)* | Local-first browser utilities: `/merge` (Align & Merge v2), `/flight` (camera paths), `/inspect` (Inspector & Converter). |
 | **`splatsviewer.com`** | `benwilliams0540/Splats` | Native Apple apps (**Splats Viewer** + **Splats Lab**) for 10M+ splats, COLMAP, Brush training, Metal rendering. |
 | **`merge.monroes.space`** | Redirect → `tools.monroes.space/merge` | Legacy v1 URL preserved via HTTP 301 redirect once v2 launches. `splat-align-workbench` remains frozen as v1 archive. |
 
@@ -61,7 +61,7 @@ splat-tools/
 │   │   ├── commands.ts           # Agent/WebMCP commands (window.splatTools.merge)
 │   │   └── ui.ts                 # Dual-view / Overlay + XZ minimap + landmark panel
 │   ├── flight/                   # @splat-tools/flight — /flight adapter (lazy chunk)
-│   │   └── ui.ts                 # .flight.json validator + Flight Studio host bridge
+│   │   └── ui.ts                 # .flight.json validator and camera path editor
 │   ├── flight-cli/               # @splat-tools/flight-cli — Node recorder + local editors (formerly splat-flight)
 │   ├── inspect/                  # @splat-tools/inspect — /inspect (zero-WebGL lazy chunk)
 │   │   └── ui.ts                 # Instant PLY/SOG header, SH degree, bounds & opacity audit
@@ -203,12 +203,12 @@ GPU draw time from timestamp queries overstates the cost when frames queue up. T
      - Canonical **Y-up flight world** (`flip: [-1, -1, 1]` default for standard Y-down 3DGS PLYs).
      - **Idle-no-draw** loop (zero GPU burn when camera is stationary).
      - **Retina pixel-ratio capping** during camera motion (`moving: 1.5, still: 2.0, movingPixels: 1.75M`).
-     - **Single-copy multi-view / inset support** (`createInset` for Flight Studio's 3D overview + camera PiP, and `/merge`'s overlay/split modes).
+     - **Single-copy multi-view / inset support** (`createInset` for `/flight`'s 3D overview + camera PiP, and `/merge`'s overlay/split modes).
      - **Unified camera controls** (`WASD + QE`, mouse orbit/pan, scroll zoom, Shift boost, gamepad).
 3. **Zero-Reupload Handoff via Hub File Tray:**
    - Drop a local `.ply` or `.sog` into `tools.monroes.space` once → inspect in `/inspect` → align & export in `/merge` → open directly in `/flight` to author a `.flight.json` loop → hand `.flight.json` to `splat-flight record` or Splats Lab for high-res video encoding.
 4. **Graduated Migration Path for `splat-flight`:**
-   - Phase A *(now)*: `/flight` route validates/previews `.flight.json` files and links to the live Bridge beta.
+   - Phase A *(now)*: `/flight` route validates/previews `.flight.json` files.
    - Done 2026-12-23: the whole `splat-flight` repo now lives in `tools/flight-cli`; `splat-flight` paths in this document mean that folder.
    - Phase B *(next milestone)*: Move `splat-flight`'s pure `src/path/*`, `src/check/*`, `src/scene/*` and `studio/*` UI into `tools/flight` powered by `@splat-tools/viewer`, while `splat-flight`'s Node CLI imports the same pure modules (zero fork drift).
 

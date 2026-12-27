@@ -56,19 +56,3 @@ npm test
 ```
 
 The tests use a small synthetic scene. The studio page tests run in headless Chrome when it is installed; set `FLIGHT_NO_BROWSER=1` to skip them.
-
-## Hosted Flight Studio
-
-[Open Flight Studio](https://splat-flight.monroesawesome.workers.dev/) with Belle View Bridge. Path edits autosave in the browser; **Download path** saves a portable copy and **Open path** reopens it for the Bridge. **Export** records the browser's camera playback into WebM or MP4, depending on the browser. This is real-time capture, not the CLI's frame-by-frame export.
-
-The hosted beta edits the bundled scene. To use your own scene today, use the local `flight pack` and `flight studio` commands.
-
-To rebuild the static site from a matching Bridge pack in `out/scenes/belle-view-bridge`:
-
-```sh
-curl -fL https://assets.monroes.space/splat-assets/places/belle-view-bridge/scene.sog -o /tmp/flight-bridge.sog
-site_dir=$(node web/build.mjs /tmp/flight-bridge.sog)
-wrangler deploy --assets "$site_dir"
-```
-
-The build unpacks the already-public SOG into static textures and omits the local filesystem path from the scene manifest. It does not deploy the CLI, a Node server, or local flight drafts.
