@@ -2,7 +2,6 @@ import type { Vec3, WaterBodyV1 } from '@splat-tools/contracts';
 import {
   drawOnOutline,
   freeId,
-  isOutdoors,
   LENGTH,
   lengthText,
   levelRange,
@@ -97,6 +96,8 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
   let waterId = '';
   let mark: Mark | null = 'Outline';
   let adding = false;
+  /** Whether the camera was put somewhere yet. */
+  let placed = false;
   let note = '';
   let busy = '';
 
@@ -253,8 +254,11 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
 
   // Running and editing
 
-  function stop(): Look {
-    const look = running?.look() ?? view.look();
+  /** Where the camera stands, or null while the splat still loads and there is no view yet. */
+  const lookNow = (): Look | null => running?.look() ?? (placed ? view.look() : null);
+
+  function stop(): Look | null {
+    const look = lookNow();
     running?.stop();
     running = null;
     return look;
@@ -305,6 +309,7 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
       shown ??= await showOpen(splat);
       if (gone || mine !== turns) return;
       view.open(shown, look);
+      placed = true;
       throw new Error('Running water needs WebGPU: Chrome, or Safari 26 and later.');
     }
     const { device } = view;
@@ -316,6 +321,7 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
       running = new Running(view, device, setup, scale, look, () => {
         if (performance.now() - told > 250) status();
       });
+      placed = true;
       begun = true;
       refresh();
     };
@@ -337,12 +343,12 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
     await ready;
     if (gone || mine !== turns) return;
     shown = next;
-    const look = stop();
+    const look = stop() ?? host.look;
     editing = true;
     note = '';
     adding = own().length === 0;
-    view.show(next.cloud, isOutdoors(next.shape));
-    view.frameScan(next.shape, look.eye, look.target);
+    view.open(next, look);
+    placed = true;
     say('');
   }
 
@@ -635,7 +641,7 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
     recording: (on) => {
       view.filming = on;
     },
-    look: () => running?.look() ?? view.look(),
+    look: lookNow,
     tryTurn: (by) => {
       if (!running) view.tryTurn(by);
     },

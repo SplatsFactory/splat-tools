@@ -1,6 +1,9 @@
 import type { Vec3 } from '@splat-tools/contracts';
 import type { SplatCloud } from './clearWater';
-import type { ScanExtent } from './shore';
+import { commonHeights, flatPatches, flattest, isFilm, STEP } from './film';
+import { isOutdoors, type ScanShape } from './scanShell';
+import { findShore } from './shore';
+import { insideOutline } from './spillWall';
 
 /** Fainter splats than this hide nothing, even many of them. */
 const MIN_ALPHA = 0.004;
@@ -108,18 +111,24 @@ const unit = (v: Vec3): Vec3 => {
 
 /** How far around the line of sight to look for a flat surface, as shares of the scan. */
 const LOOK = [0.025, 0.045, 0.08] as const;
-/** Height of one step of the search, as a share of the scan. */
-const STEP = 0.002;
-/** Share of the splats there that must lie at one height. Water has 0.78 and up; trees, falls and rocks 0.7 at most. */
-const FLAT = 0.75;
-const ENOUGH = 12;
+/** What fainter or bigger splats show is haze, which one looks through. The same limits as for a shore. */
+const SOLID_ALPHA = 0.2;
+const SOLID_SIZE = 0.02;
+/** Surfaces this close together are one, as a share of the scan. */
+const SAME = 0.02;
+/** Heights to try where the water is a hole in the scan, and how many flat patches each must have. */
+const TRIES = 4;
+const LEAST_PATCHES = 3;
 
 /**
  * Where a line of sight meets water. A scanned lake is a faint, flat film over its own mirror image,
- * so what one seems to look at lies far below it. This looks for the film. Returns null when there
- * is none, or when something stands in front of it.
+ * so what one seems to look at lies far below it, and haze over it seems to be nearer. This looks
+ * for the film around the line of sight. In a landscape the film can have a hole there; then the
+ * rest of the same lake tells its height. Returns null when there is no water, or when something
+ * stands in front of it.
  */
-export function pickWater(cloud: SplatCloud, from: Vec3, toward: Vec3, { long }: ScanExtent): Vec3 | null {
+export function pickWater(cloud: SplatCloud, from: Vec3, toward: Vec3, shape: ScanShape): Vec3 | null {
+  const { long } = shape;
   const length = Math.hypot(...toward);
   const [dx, dy, dz] = toward.map((v) => v / length);
   if (!(dy < 0)) return null;
@@ -127,34 +136,55 @@ export function pickWater(cloud: SplatCloud, from: Vec3, toward: Vec3, { long }:
   const step = long * STEP;
   const reach = LOOK[LOOK.length - 1] * long;
   const near: { bin: number; away: number }[] = [];
+  const solid: number[] = [];
   for (let i = 0; i < count; i++) {
+    if (opacities[i] >= SOLID_ALPHA && Math.max(scales[i * 3], scales[i * 3 + 1], scales[i * 3 + 2]) <= long * SOLID_SIZE) solid.push(i);
     const y = positions[i * 3 + 1];
-    if (y >= from[1] || opacities[i] < 0.1 || Math.max(scales[i * 3], scales[i * 3 + 1], scales[i * 3 + 2]) > long * 0.03) continue;
+    if (y >= from[1] || !isFilm(cloud, i, long)) continue;
     const t = (y - from[1]) / dy;
     const away = Math.hypot(from[0] + dx * t - positions[i * 3], from[2] + dz * t - positions[i * 3 + 2]);
     if (away <= reach) near.push({ bin: Math.round((from[1] - y) / step), away });
   }
-  const front = pickSurface(cloud, from, toward);
-  const blocked = front ? Math.hypot(front[0] - from[0], front[1] - from[1], front[2] - from[2]) + long * 0.02 : Infinity;
+  const front = pickSurface(cloud, from, toward, solid);
+  const blocked = front ? distance(front, from) + long * SAME : Infinity;
+  const at = (height: number): Vec3 => {
+    const t = (height - from[1]) / dy;
+    return [from[0] + dx * t, height, from[2] + dz * t];
+  };
+  const isOpen = (height: number) => height < from[1] && (height - from[1]) / dy <= blocked;
+
+  const patches = isOutdoors(shape) ? flatPatches(cloud, shape) : [];
+  const isGround = (point: Vec3) =>
+    front !== null &&
+    distance(front, point) <= long * SAME &&
+    patches.some((p) => Math.abs(p.bin * step - point[1]) <= step * 2 && Math.hypot(p.x - point[0], p.z - point[2]) <= long * LOOK[1]);
+  const films: Vec3[] = [];
   for (const share of LOOK) {
     const heights = new Map<number, number>();
     for (const { bin, away } of near) if (away <= share * long) heights.set(bin, (heights.get(bin) ?? 0) + 1);
-    const within = (bin: number, by: number) => {
-      let sum = 0;
-      for (let k = bin - by; k <= bin + by; k++) sum += heights.get(k) ?? 0;
-      return sum;
-    };
-    let best = { bin: 0, score: 0 };
-    for (const bin of heights.keys()) {
-      const flat = within(bin, 1);
-      const part = flat / within(bin, 7);
-      if (flat < ENOUGH || part < FLAT || (bin * step) / -dy > blocked) continue;
-      if (flat * part > best.score) best = { bin, score: flat * part };
-    }
-    if (best.score > 0) {
-      const t = (best.bin * step) / -dy;
-      return [from[0] + dx * t, from[1] - best.bin * step, from[2] + dz * t];
-    }
+    const bin = flattest(heights, (k) => isOpen(from[1] - k * step));
+    if (bin === null) continue;
+    const point = at(from[1] - bin * step);
+    if (!isOutdoors(shape) || isGround(point)) return point;
+    films.push(point);
   }
-  return null;
+  if (!isOutdoors(shape)) return null;
+
+  // One looks through all of these. Mist over falls is flat too, but a lake has more of it between its banks.
+  const spots = [
+    ...films.map((point) => ({ point, bin: Math.round(point[1] / step) })),
+    ...commonHeights(patches).slice(0, TRIES).map(({ bin }) => ({ point: at(bin * step), bin })).filter((s) => isOpen(s.point[1]))
+  ].map((spot) => ({ ...spot, most: patches.filter((p) => Math.abs(p.bin - spot.bin) <= 2).length }));
+  let best: { point: Vec3; count: number } | null = null;
+  for (const { point, bin, most } of spots.sort((a, b) => b.most - a.most)) {
+    if (most < LEAST_PATCHES || (best && most <= best.count)) break;
+    const shore = findShore(cloud, point, shape);
+    if (!shore) continue;
+    // A deck or a path beside the water is not what most of the patches lie at.
+    const [first] = commonHeights(patches.filter((p) => insideOutline(shore.outline, p.x, p.z)));
+    if (first && first.count >= LEAST_PATCHES && Math.abs(first.bin - bin) <= 2) best = { point, count: first.count };
+  }
+  return best?.point ?? films[0] ?? null;
 }
+
+const distance = (a: Vec3, b: Vec3): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);

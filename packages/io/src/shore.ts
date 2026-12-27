@@ -33,8 +33,13 @@ const DROP = 0.0085;
 /** Share of directions that must meet the shore, so water does not run off where the scan ends. */
 const ENCLOSED = 0.66;
 const DIRECTIONS = 24;
-/** A shorter share of the outline than this is a gap in the scan, not a spill. */
-const LEAST_SPILL = 0.05;
+/**
+ * A shorter edge than this is a gap in the scan, not a spill. It is a share of the side of a square as big as the water,
+ * because a ragged shore can be many times longer than a smooth one. A round pond spills over a 20th of its outline or more.
+ */
+const LEAST_SPILL = 0.22;
+/** Share of the water that must be left once narrow gaps are closed. With less, the water is just narrow. */
+const MOST = 0.6;
 /** Cells the water reaches in under the bank, which then hides its edge. */
 const TUCK = 3;
 
@@ -94,11 +99,12 @@ export function findShore(cloud: SplatCloudForCollision, at: readonly [number, n
 
   const start = Math.floor((at[2] - z0) / g) * nx + Math.floor((at[0] - x0) / g);
   if (!(start >= 0 && start < size)) return null;
-  const seed = nearestOpen(wall, nx, nz, start, 4);
-  if (seed < 0) return null;
+  const first = nearestOpen(wall, nx, nz, start, 4);
+  if (first < 0) return null;
+  const enough = Math.ceil(DIRECTIONS * ENCLOSED);
   const enclosed = (c: number) => {
     let met = 0;
-    for (let k = 0; k < DIRECTIONS; k++) {
+    for (let k = 0; k < DIRECTIONS && met < enough && met + DIRECTIONS - k >= enough; k++) {
       const a = (k / DIRECTIONS) * Math.PI * 2;
       const [du, dv] = [Math.cos(a), Math.sin(a)];
       let u = (c % nx) + 0.5;
@@ -112,11 +118,11 @@ export function findShore(cloud: SplatCloudForCollision, at: readonly [number, n
         v += dv;
       }
     }
-    return met >= DIRECTIONS * ENCLOSED;
+    return met >= enough;
   };
-  const wet = new Uint8Array(size);
-  const queue = [seed];
-  wet[seed] = 1;
+  const reached = new Uint8Array(size);
+  const queue = [first];
+  reached[first] = 1;
   let onBorder = false;
   for (let head = 0; head < queue.length; head++) {
     const c = queue[head];
@@ -125,12 +131,13 @@ export function findShore(cloud: SplatCloudForCollision, at: readonly [number, n
         onBorder = true;
         continue;
       }
-      if (wet[nb] || wall[nb] || !enclosed(nb)) continue;
-      wet[nb] = 1;
+      if (reached[nb] || wall[nb] || !enclosed(nb)) continue;
+      reached[nb] = 1;
       queue.push(nb);
     }
   }
   if (queue.length < 12 || (onBorder && queue.length > size * 0.7)) return null;
+  const { wet, seed } = withoutPockets(reached, queue, wall, first, nx, nz);
 
   // Tuck the edge in under the bank, never out over a drop.
   for (let pass = 0; pass < TUCK; pass++) {
@@ -169,6 +176,27 @@ function closeGaps(mask: Uint8Array, nx: number, nz: number): void {
       if (across(1) || across(nx) || (from[c - d1] && from[c + d1]) || (from[c - d2] && from[c + d2])) mask[c] = 1;
     }
   }
+}
+
+/** Leaves out what the water only reaches through a gap of one or two cells, such as the hollow behind a wall. */
+function withoutPockets(reached: Uint8Array, cells: readonly number[], wall: Uint8Array, first: number, nx: number, nz: number): { wet: Uint8Array; seed: number } {
+  const narrow = new Uint8Array(wall.length).fill(1);
+  for (const c of cells) narrow[c] = neighbors(c, nx, nz).some((nb) => nb >= 0 && wall[nb]) ? 1 : 0;
+  const all = { wet: reached, seed: first };
+  const seed = nearestOpen(narrow, nx, nz, first, 4);
+  if (seed < 0) return all;
+  const wet = new Uint8Array(wall.length);
+  const queue = [seed];
+  wet[seed] = 1;
+  for (let head = 0; head < queue.length; head++) {
+    for (const nb of neighbors(queue[head], nx, nz)) {
+      if (nb < 0 || wet[nb] || !reached[nb]) continue;
+      wet[nb] = 1;
+      // The last cell before the shore is wet too, but leads nowhere.
+      if (!narrow[nb]) queue.push(nb);
+    }
+  }
+  return wet.reduce((sum, w) => sum + w, 0) < cells.length * MOST ? all : { wet, seed };
 }
 
 function nearestOpen(wall: Uint8Array, nx: number, nz: number, at: number, reach: number): number {
@@ -295,12 +323,13 @@ function dropStretch(
     }
     return before && after;
   });
+  const least = Math.max(6, LEAST_SPILL * Math.sqrt(wet.reduce((sum, w) => sum + w, 0)));
   let best: { edge: Point2[]; rest: Point2[] } | null = null;
   for (let k = 0; k < n; k++) {
     if (!bridged[k] || bridged[(k + n - 1) % n]) continue;
     let run = 0;
     while (run < n && bridged[(k + run) % n]) run++;
-    if (run < Math.max(6, n * LEAST_SPILL) || (best && run <= best.edge.length)) continue;
+    if (run < least || (best && run <= best.edge.length)) continue;
     const turned = [...path.slice(k), ...path.slice(0, k)];
     best = { edge: turned.slice(0, run), rest: turned.slice(run) };
   }

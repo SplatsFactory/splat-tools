@@ -174,7 +174,7 @@ The static pipeline also runs on the WebGL2 fallback. Its draw order follows the
 **Collision and water** are saved together or apart in one format (`packages/contracts/src/colliders.ts`, `water.ts`).
 
 - `scanShell.ts` in `packages/io` builds the shell over the whole splat rather than one block around its middle. Shapes and patches are added by hand.
-- `findShore` spreads out from one click until it meets the bank, and marks where the ground drops away as the spill edge. It cannot always tell a drop from a place where the splat ends, so every mark can be dragged, drawn over or deleted. `clearWater` takes the scanned water out when the splat is shown. The file itself is never changed.
+- `findShore` spreads out from one click until it meets the bank, and marks where the ground drops away as the spill edge. It cannot always tell a drop from a place where the splat ends, so every mark can be dragged, drawn over or deleted. In a landscape the level is the height that most flat spots between the banks lie at (`film.ts`), so it does not matter where on the lake someone clicks. `clearWater` takes the scanned water out when the splat is shown. The file itself is never changed.
 - Water runs the marked water if there is some (`modes/water/fileWater.ts`), one body at a time, then an example's own scene, and otherwise fills the splat from its floor.
 - Waves only stay steady while they cross less than a cell per step. `WaterSim.ts` therefore shortens time in small pools, and lets heaped water carry waves only up to `WAVE_HEAP`.
 

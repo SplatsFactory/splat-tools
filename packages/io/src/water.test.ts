@@ -86,6 +86,39 @@ describe('findShore', () => {
   it('finds nothing in the trees', () => {
     expect(findShore(lake, [-5.4, 0.8, -4])).toBeNull();
   });
+
+  /** A lake 10 by 8 whose banks are thin walls, each from one point to another. It runs over between x -1.3 and 1.3. */
+  const walled = (walls: readonly (readonly [number, number, number, number])[]) =>
+    build((add, random) => {
+      for (let k = 0; k < 60_000; k++) add(random() * 10 - 5, 0, -random() * 8, 0.03, 0.4);
+      const banks = [[-5, 0, -1.3, 0], [1.3, 0, 5, 0], [-5, 0, -5, -8], [-5, -8, 5, -8], ...walls];
+      for (const [x, z, u, v] of banks) {
+        const long = Math.hypot(u - x, v - z);
+        for (let k = 0; k < long * 1500; k++) {
+          const t = random();
+          add(x + (u - x) * t + (random() - 0.5) * 0.12, 0.2 + random(), z + (v - z) * t + (random() - 0.5) * 0.12, 0.03, 0.3);
+        }
+      }
+      for (let k = 0; k < 20_000; k++) add(random() * 2.6 - 1.3, -0.3 - random() * 2, 0.05 + random() * 0.5, 0.03, 0.9);
+    });
+
+  it('does not run through a crack in the bank into the hollow behind it', () => {
+    const hollow = [[5, 0, 5, -3], [5, -3.24, 5, -8], [5, -1, 9, -1], [9, -1, 9, -6], [9, -6, 5, -6]] as const;
+    const found = findShore(walled(hollow), [0, 0, -4])!;
+    expect(insideOutline(found.outline, 4.6, -3.1)).toBe(true);
+    expect(insideOutline(found.outline, 7, -3)).toBe(false);
+    expect(found.spill).not.toBeNull();
+    // But one can still fill the hollow by itself.
+    expect(insideOutline(findShore(walled(hollow), [7, 0, -3])!.outline, 7, -4)).toBe(true);
+  });
+
+  it('finds where a lake with a long, ragged shore runs over', () => {
+    // Seven of them, 4 long and half a unit thick.
+    const jetties = Array.from({ length: 35 }, (_, k) => -4.4 + Math.floor(k / 5) * 1.4 + (k % 5) * 0.1).map((x) => [x, -8, x, -4] as const);
+    const { spill } = findShore(walled([[5, 0, 5, -8], ...jetties]), [0, 0, -2])!;
+    const xs = spill!.map((p) => p[0]);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(2.6, 0);
+  });
 });
 
 describe('readSpillWall', () => {
