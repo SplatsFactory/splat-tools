@@ -85,6 +85,13 @@ try:
             wait_for("/[1-9]\\d* fps/i.test(document.body.innerText)")
             checkpoint(name)
             if name == 'Squish':
+                # The real scans, not the drawn shape that stands in when a file is missing.
+                wait_for("/Teddy Bear · 1\\d\\d[.\\d]*k splats/.test(document.body.innerText)")
+                click('SR-22')
+                wait_for("/Squish · SR-22 · [\\d.]+k splats/.test(document.body.innerText)")
+                checkpoint('Squish SR-22')
+                click('Teddy Bear')
+                wait_for("/Teddy Bear · /.test(document.body.innerText)")
                 click('Bounce')
             if name == 'Cloth':
                 click('Gust')

@@ -217,7 +217,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     rgb = mix(rgb, strainHeatmapColor(strain), strainMix);
   }
 
-  let linearRgb = srgbToLinear(rgb);
+  // Scans blend in the colors they were trained in. Drawn shapes blend in linear light.
+  let linearRgb = select(srgbToLinear(rgb), clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), (u.counts.w & 2u) != 0u);
 
   projectedSplats[i] = ProjectedSplat(
     vec4<f32>(ndc.x, ndc.y, ndc.z, 1.0),

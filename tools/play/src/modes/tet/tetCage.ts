@@ -8,6 +8,8 @@ export interface TetCageOptions {
   mode?: TetCageMode;
   resolution?: number;
   paddingFraction?: number;
+  /** End the cage at the lowest splats, so the object rests on the floor and doesn't hover over it. */
+  flatBottom?: boolean;
 }
 
 const KUHN_PERMS: readonly (readonly [number, number, number])[] = [
@@ -83,7 +85,7 @@ export function buildTetCageForCloud(
   options: TetCageOptions = {}
 ): TetCageData {
   const mode = options.mode ?? 'conforming';
-  const resolution = Math.max(2, Math.min(12, Math.round(options.resolution ?? 5)));
+  const resolution = Math.max(2, Math.min(16, Math.round(options.resolution ?? 5)));
   const padFrac = options.paddingFraction ?? 0.08;
 
   const { min, max, center, size } = cloud.bounds;
@@ -118,7 +120,7 @@ export function buildTetCageForCloud(
   }
 
   const minX = min[0] - pad;
-  const minY = min[1] - pad;
+  const minY = min[1] - (options.flatBottom ? 0 : pad);
   const minZ = min[2] - pad;
   const dx = (max[0] + pad - minX) / nx;
   const dy = (max[1] + pad - minY) / ny;

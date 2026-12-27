@@ -54,7 +54,14 @@ export function computeTetSplatBounds(positions: Float32Array): TetSplatBounds {
 
 export function normalizeTetSplatCloud(
   cloud: Omit<TetSplatCloud, 'bounds'> & { bounds?: TetSplatBounds },
-  options?: { targetExtent?: number; baseY?: number; maxSplats?: number; flipY?: boolean }
+  options?: {
+    targetExtent?: number;
+    baseY?: number;
+    maxSplats?: number;
+    flipY?: boolean;
+    /** Size by bulk, so wide flat things such as airplanes don't come out tiny. */
+    byBulk?: boolean;
+  }
 ): TetSplatCloud {
   const targetExtent = options?.targetExtent ?? 0.44;
   const baseY = options?.baseY ?? 0.52;
@@ -128,7 +135,9 @@ export function normalizeTetSplatCloud(
 
   const raw = computeTetSplatBounds(positions);
   const maxDim = Math.max(raw.size[0], raw.size[1], raw.size[2]);
-  const scale = maxDim > 0 ? targetExtent / maxDim : 1;
+  const bulk = Math.cbrt(raw.size[0] * raw.size[1] * raw.size[2]);
+  const stretch = options?.byBulk && bulk > 0 ? Math.min(1.7, maxDim / bulk) : 1;
+  const scale = maxDim > 0 ? (targetExtent * stretch) / maxDim : 1;
 
   for (let i = 0; i < count; i++) {
     positions[i * 3] = (positions[i * 3] - raw.center[0]) * scale;
