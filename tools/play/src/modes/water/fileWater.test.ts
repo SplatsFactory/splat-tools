@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Vec3, WaterBodyV1 } from '@splat-tools/contracts';
 import type { SplatCloud } from '@splat-tools/io';
-import { overlooking, scaleWater, waterScale } from './fileWater';
+import { fileWaterSetup, overlooking, scaleWater, waterScale } from './fileWater';
 
 const pond: WaterBodyV1 = {
   id: 'water-1',
@@ -49,5 +49,29 @@ describe('water from a file', () => {
     expect(big.outline[2]).toEqual([20, 20]);
     expect(big.spill).toEqual({ line: [[-20, 5, 20], [20, 5, 20]], dry: [0.2, 0.3] });
     expect([big.level, big.floorY, big.flow, big.source]).toEqual([5, -5, 0.5, [10, 20, 30]]);
+  });
+
+  it('runs a pool at its real size, whatever the splat is', () => {
+    const extent = { min: [0, 0, 0] as Vec3, max: [170, 1, 1] as Vec3, long: 170 };
+    const pool: WaterBodyV1 = { ...pond, pool: { rim: 0.6, slope: [[-1, -0.2, 0], [1, -0.5, 0]], steps: [{ line: [[-1.5, -2], [-1.5, 2]], count: 3 }] } };
+    expect(waterScale(extent, pool, 2.5)).toBeCloseTo(2.5);
+    // A splat of unknown size still gets a pool people can swim in.
+    expect(waterScale(extent, pool, 0.001) * 4).toBeCloseTo(3);
+    expect(waterScale(extent, pool, 1000) * 4).toBeCloseTo(25);
+    const big = scaleWater(pool, 2).pool!;
+    expect(big).toEqual({ rim: 1.2, slope: [[-2, -0.4, 0], [2, -1, 0]], steps: [{ line: [[-3, -4], [-3, 4]], count: 3 }] });
+  });
+
+  it('shows a clear pool with a basin, and a lake as before', () => {
+    const document = (body: WaterBodyV1) => ({ version: 1 as const, scene: { metersPerUnit: 1 }, colliders: [], water: [body] });
+    const scan = { ...walledIn(0), name: 'x', covariances: new Float32Array(0) } as unknown as Parameters<typeof fileWaterSetup>[1];
+    const pool = fileWaterSetup('x', scan, document({ ...pond, pool: { rim: 0.6, color: '#ffffff' } }))!;
+    expect(pool.look!.clear).toBe(true);
+    expect(pool.look!.basin!.color).toBe('#ffffff');
+    expect(pool.breeze).toBe(1);
+    const lake = fileWaterSetup('x', scan, document(pond))!;
+    expect(lake.look!.basin).toBeUndefined();
+    expect(lake.lake!.basin).toBeUndefined();
+    expect(lake.breeze).toBeUndefined();
   });
 });
