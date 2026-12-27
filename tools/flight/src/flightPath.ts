@@ -1,11 +1,14 @@
 import {
   evaluateFlightClearance,
+  hasViews,
   type ColliderDocumentV1,
+  type DrawnFlightV1,
   type FlightClearanceReport,
   type FlightDocumentV1,
   type Vec2,
   type Vec3
 } from '@splat-tools/contracts';
+import { alongViews, progress, spotOf } from './viewPath';
 
 export type FlightPresetId = 'orbit' | 'figure8' | 'lowpass';
 
@@ -187,13 +190,18 @@ export function sampleClosedCatmullRomXZ(points: readonly Vec2[], s: number): Ve
 
 /**
  * Evaluate a smooth 3D camera pose at normalized parameter s along a flight track.
- * Handles circle (trig) and points (Catmull-Rom) tracks with subject, ahead, or keys look modes.
+ * Handles circle (trig) and points (Catmull-Rom) tracks with subject, ahead, or keys look modes,
+ * and tracks through views, for which s is a share of the duration.
  */
 export function evaluateCameraPose(
   flight: FlightDocumentV1,
   s: number,
   groundY = 0
 ): { position: Vec3; lookAt: Vec3 } {
+  if (hasViews(flight)) {
+    const { eye, target } = spotOf(alongViews(flight.track, progress(flight, s)));
+    return { position: eye, lookAt: target };
+  }
   const t = ((s % 1) + 1) % 1;
 
   // Compute XZ position
@@ -290,8 +298,8 @@ export function buildFlightDocumentFromDraft(draft: {
   lookMode: 'subject' | 'ahead';
   lookTarget: Vec3;
   fov?: number;
-}): FlightDocumentV1 {
-  const doc: FlightDocumentV1 = {
+}): DrawnFlightV1 {
+  const doc: DrawnFlightV1 = {
     version: 1,
     name: draft.name.trim() || 'Flight',
     duration: Math.max(0.1, draft.durationSec),
@@ -321,7 +329,7 @@ export function buildFlightDocumentFromDraft(draft: {
  * Uses evaluateFlightClearance to check for violations and suggests height adjustments.
  */
 export function computeAutoLiftHeight(
-  flight: FlightDocumentV1,
+  flight: DrawnFlightV1,
   colliders: ColliderDocumentV1,
   minClearance = 0.35
 ): { safeHeight: number; lifted: boolean; report: FlightClearanceReport } {
@@ -341,7 +349,7 @@ export function computeAutoLiftHeight(
     if (delta <= 0) break; // No upward suggestion
 
     currentHeight += delta;
-    const liftedFlight: FlightDocumentV1 = {
+    const liftedFlight: DrawnFlightV1 = {
       ...flight,
       height: {
         ...flight.height,

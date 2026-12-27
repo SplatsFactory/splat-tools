@@ -70,7 +70,7 @@ splat-tools/
 │   │   ├── splat/                # openSplat.ts loads, SplatView.ts draws, work.ts measures the open splat
 │   │   ├── runtime/              # Frame loop, GPU sorting, timings
 │   │   └── modes/                # cloth, tet (Squish), water
-│   ├── flight/                   # Camera: draws and flies a path
+│   ├── flight/                   # Camera: a path that is drawn, flown or made from placed views
 │   └── flight-cli/               # @splat-tools/flight-cli — Node recorder + local editors (formerly splat-flight)
 └── apps/
     └── hub/                      # tools.monroes.space thin shell (~18 KB raw / <8 KB gz)
@@ -106,6 +106,14 @@ Files dropped anywhere open the same way. A `.colliders.json`, `.water.json` or 
 **Straighten.** Splats rarely stand upright, and water needs them to. One slider rolls the splat as it is seen, so two sides at right angles are enough. Leveling by clicking three spots was tried and dropped: clicks fall through dark spots onto the mirror image below. Shapes and paths turn along. Water does not, so it has to go first. A saved splat always opens the way it was shown. A collision file keeps the turn as `scene.rotation`, from the splat file's own coordinates to those of everything else in the document, and works with both the first file and the straightened one.
 
 **A page** is a function `(container, host) => Page` (`packages/ui/src/host.ts`). `Page` says what the bar needs: its canvas, where the camera stands, what it can save, and whether it takes a new splat without starting over. A page keeps the camera of the one before it once someone has moved it.
+
+**Camera paths.** There are three ways to make one, and each keeps its last path while the splat is open:
+
+- **Draw** makes a closed line on the map, with one height and a direction to look in.
+- **Fly** keeps where someone flew with WASD, E, Q, Shift and dragging. `flownPath.ts` takes out the shakes, the pauses and the bursts of speed.
+- **Place Views** joins views that someone placed, in order. The camera passes through each one and looks the way it looked. `viewPath.ts` turns the shortest way between them, never rolls, and keeps an even pace.
+
+The last two are saved as `track.views` in `FlightDocumentV1`: where the camera stands, what it looks at, and how far along the path that is. They may have two ends; a drawn path always closes. Lift Path Clear only raises drawn paths, because a view stays where someone put it. For the others the map marks in red where the path comes too close. A full timeline for height, tilt, pan and speed was left out on purpose. The Flight CLI can't show paths with views.
 
 **Layout** (`packages/ui/src/chrome.css`). A page is `.ui.ui-stage`:
 
@@ -228,7 +236,7 @@ GPU draw time from timestamp queries overstates the cost when frames queue up. T
      - **Unified camera controls** (`WASD + QE`, mouse orbit/pan, scroll zoom, Shift boost, gamepad).
 3. **No saving in between:** the merged splat is the open splat, so Camera draws a path over it right away. Its `.flight.json` goes to `splat-flight record` or Splats Lab for high-res video encoding.
 4. **Graduated Migration Path for `splat-flight`:**
-   - Phase A *(done)*: `/camera` draws, checks, flies and saves `.flight.json` files.
+   - Phase A *(done)*: `/camera` makes, checks, rides and saves `.flight.json` files.
    - Done 2026-12-23: the whole `splat-flight` repo now lives in `tools/flight-cli`; `splat-flight` paths in this document mean that folder.
    - Phase B *(next milestone)*: Move `splat-flight`'s pure `src/path/*`, `src/check/*`, `src/scene/*` and `studio/*` UI into `tools/flight` powered by `@splat-tools/viewer`, while `splat-flight`'s Node CLI imports the same pure modules (zero fork drift).
 

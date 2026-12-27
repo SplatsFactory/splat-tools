@@ -1,4 +1,4 @@
-import type { FlightDocumentV1, Quat4, Vec2, Vec3 } from '@splat-tools/contracts';
+import { hasViews, type FlightDocumentV1, type Quat4, type Vec2, type Vec3 } from '@splat-tools/contracts';
 import type { SplatCloud } from './clearWater';
 
 /** Two turns in one: first `b`, then `a`. */
@@ -37,8 +37,13 @@ export function turnAbout([x, y, z]: Vec3, radians: number): Quat4 {
   return [x * s, y * s, z * s, Math.cos(radians / 2)];
 }
 
-/** The same camera path over a splat that was turned. Its points have no height, so they move along the ground. */
+/** The same camera path over a splat that was turned. Points on the map have no height, so they move along the ground. */
+export function turnPath<F extends FlightDocumentV1>(path: F, by: Quat4): F;
 export function turnPath(path: FlightDocumentV1, by: Quat4): FlightDocumentV1 {
+  if (hasViews(path)) {
+    const views = path.track.views.map(({ at, eye, target }) => ({ at, eye: turnPoint(by, eye), target: turnPoint(by, target) }));
+    return { ...path, track: { ...path.track, views } };
+  }
   const over = ([x, z]: Vec2): Vec2 => {
     const [tx, , tz] = turnPoint(by, [x, 0, z]);
     return [tx, tz];

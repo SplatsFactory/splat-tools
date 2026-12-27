@@ -108,6 +108,7 @@ scene.floorBelow(x, y, z)         // Y of the first solid below, or -Infinity
 - Unknown fields are errors, except top-level keys starting with `_` (notes).
 - `speed.slow`: over `from..to` (in `s`) the camera moves at `factor` times the base speed, eased in and out; the rest speeds up so the total stays `duration`.
 - Only closed tracks are supported in version 1. They loop by construction.
+- **Not in this tool: `track.views`.** The Camera page also saves paths that were flown by hand or made from placed views. Those have `"track": { "views": [{ "at": 0, "eye": [x, y, z], "target": [x, y, z] }, ...], "closed": false }` and no `height`, `look` or `speed`. The Flight CLI can't check, show or record them, and says so when it opens one. Record on the Camera page films them.
 
 ### Compiler
 

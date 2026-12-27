@@ -1,27 +1,48 @@
 import type { FlightClearanceReport, Vec2, Vec3 } from '@splat-tools/contracts';
 import type { GaussianSplatScene } from '../../play/src/splat/types';
 
+/** A spot on the map, and one it points at. */
+export interface MapMark {
+  readonly spot: Vec2;
+  readonly toward: Vec2;
+}
+
 export interface FlightMapState {
+  /** What the pointer does: draw a new line, move the points of one, or select a view. */
+  mode: 'draw' | 'edit' | 'views' | 'still';
+  /** The points of a drawn line. */
   points: Vec2[];
-  lookTarget: Vec3;
-  lookMode: 'subject' | 'ahead';
-  playheadS: number;
-  drawMode: boolean;
+  /** What the camera keeps looking at, if it does. */
+  lookTarget: Vec3 | null;
+  /** The path from above, from 0 to 1. Null when there is none. */
+  line: ((s: number) => Vec2) | null;
+  loop: boolean;
+  /** How many pieces to draw it in. The same as were tested for `clearance`. */
+  steps: number;
+  camera: MapMark;
+  /** Placed views, in order. */
+  views: readonly MapMark[];
+  selected: number | null;
+  /** What was flown so far. */
+  trail: readonly Vec2[];
   clearance: FlightClearanceReport | null;
-  samplePath: (points: readonly Vec2[], s: number) => Vec2;
   simplifyStroke: (raw: readonly Vec2[], tolerance?: number, maxPoints?: number) => Vec2[];
 }
 
 export interface FlightMapCallbacks {
   onPointsChange: (points: Vec2[]) => void;
   onTargetChange: (target: Vec3) => void;
-  onScrubS?: (s: number) => void;
+  /** A view was pressed, or null for a spot without one. */
+  onSelect: (view: number | null) => void;
 }
+
+/** Size of a view's number, in canvas pixels. */
+const VIEW_SIZE = 17;
 
 /**
  * Interactive top-down XZ Draw-a-Flight map showing the actual Gaussian splat footprint
  * (e.g. Cirrus SR-22 wings/fuselage), live green/red camera-clearance ribbon, freehand stroke
- * drawing, draggable waypoints, and draggable Look-At reticle.
+ * drawing, draggable waypoints, draggable Look-At reticle, and numbered views to select.
  */
 export class FlightMapCanvas {
   private readonly canvas: HTMLCanvasElement;
@@ -49,6 +70,11 @@ export class FlightMapCanvas {
     this.canvas.addEventListener('pointerup', this.onPointerUp);
     this.canvas.addEventListener('pointercancel', this.onPointerUp);
     this.canvas.addEventListener('contextmenu', this.onContextMenu);
+  }
+
+  /** How far the map reaches from its middle, or 0 before the splat is on it. */
+  public get extent(): number {
+    return this.footprintCanvas ? this.worldExtent : 0;
   }
 
   /** Draws the splat from above, once. `low` is how high the ground reaches, which is drawn fainter. */
@@ -117,7 +143,7 @@ export class FlightMapCanvas {
     const py = ((clientY - rect.top) / rect.height) * this.canvas.height;
     const hitRadius = 15 * (this.canvas.width / Math.max(1, rect.width));
 
-    if (this.state.lookMode === 'subject') {
+    if (this.state.lookTarget) {
       const [tx, ty] = this.worldToCanvas(this.state.lookTarget[0], this.state.lookTarget[2]);
       if (Math.hypot(px - tx, py - ty) <= hitRadius) {
         return { kind: 'target', index: 0 };
@@ -133,22 +159,40 @@ export class FlightMapCanvas {
     return { kind: 'none', index: -1 };
   }
 
+  /** The nearest view under a pointer. Of views one above the other, each press gets the next. */
+  private viewAt(ev: PointerEvent): number | null {
+    const { views, selected } = this.state!;
+    const rect = this.canvas.getBoundingClientRect();
+    const scale = this.canvas.width / Math.max(1, rect.width);
+    const near = views
+      .map(({ spot }, i) => {
+        const [x, y] = this.worldToCanvas(...spot);
+        return { i, away: Math.hypot((ev.clientX - rect.left) * scale - x, (ev.clientY - rect.top) * scale - y) / scale };
+      })
+      .filter(({ away }) => away < 20);
+    const least = Math.min(...near.map(({ away }) => away));
+    const stack = near.filter(({ away }) => away < least + 5).map(({ i }) => i);
+    const last = selected === null ? -1 : stack.indexOf(selected);
+    return stack[(last + 1) % stack.length] ?? null;
+  }
+
   private onPointerDown = (ev: PointerEvent): void => {
-    if (!this.state || ev.button !== 0) return;
+    if (!this.state || ev.button !== 0 || this.state.mode === 'still') return;
+    if (this.state.mode === 'views') return this.cb.onSelect(this.viewAt(ev));
     const hit = this.hitTestHandle(ev.clientX, ev.clientY);
     if (hit.kind === 'target') {
       this.dragKind = 'target';
       this.canvas.setPointerCapture(ev.pointerId);
       return;
     }
-    if (hit.kind === 'waypoint' && !this.state.drawMode) {
+    if (hit.kind === 'waypoint' && this.state.mode === 'edit') {
       this.dragKind = 'waypoint';
       this.dragIndex = hit.index;
       this.canvas.setPointerCapture(ev.pointerId);
       return;
     }
 
-    if (this.state.drawMode) {
+    if (this.state.mode === 'draw') {
       this.dragKind = 'stroke';
       this.rawStroke = [this.canvasToWorld(ev.clientX, ev.clientY)];
       this.canvas.setPointerCapture(ev.pointerId);
@@ -182,6 +226,10 @@ export class FlightMapCanvas {
 
   private onPointerMove = (ev: PointerEvent): void => {
     if (!this.state) return;
+    if (this.state.mode === 'still' || this.state.mode === 'views') {
+      this.canvas.style.cursor = this.state.mode === 'views' && this.viewAt(ev) !== null ? 'pointer' : 'default';
+      return;
+    }
     if (this.dragKind === 'stroke') {
       const pt = this.canvasToWorld(ev.clientX, ev.clientY);
       const prev = this.rawStroke[this.rawStroke.length - 1];
@@ -197,7 +245,7 @@ export class FlightMapCanvas {
       this.cb.onPointsChange(next);
       return;
     }
-    if (this.dragKind === 'target') {
+    if (this.dragKind === 'target' && this.state.lookTarget) {
       const pt = this.canvasToWorld(ev.clientX, ev.clientY);
       this.cb.onTargetChange([pt[0], this.state.lookTarget[1], pt[1]]);
       return;
@@ -206,7 +254,7 @@ export class FlightMapCanvas {
     const hit = this.hitTestHandle(ev.clientX, ev.clientY);
     const nextHover = hit.kind === 'waypoint' ? hit.index : -1;
     this.canvas.style.cursor =
-      hit.kind !== 'none' ? 'grab' : this.state.drawMode ? 'crosshair' : 'pointer';
+      hit.kind !== 'none' ? 'grab' : this.state.mode === 'draw' ? 'crosshair' : 'pointer';
     if (nextHover !== this.hoverIndex) {
       this.hoverIndex = nextHover;
       this.render();
@@ -274,23 +322,24 @@ export class FlightMapCanvas {
 
     // Violation S lookup for color-coding ribbon segments
     const violationBins = new Set<number>();
-    const samples = 96;
+    const { steps: samples, line, loop, camera } = this.state;
     if (this.state.clearance && !this.state.clearance.ok) {
       for (const v of this.state.clearance.violations) {
         const bin = Math.floor((((v.s % 1) + 1) % 1) * samples);
         violationBins.add(bin);
-        violationBins.add((bin + samples - 1) % samples);
-        violationBins.add((bin + 1) % samples);
+        // Only a loop goes on past its ends.
+        if (loop || bin > 0) violationBins.add((bin + samples - 1) % samples);
+        if (loop || bin < samples - 1) violationBins.add((bin + 1) % samples);
       }
     }
 
-    // Smooth closed flight curve
-    if (this.state.points.length >= 3) {
+    // Smooth flight curve
+    if (line) {
       for (let i = 0; i < samples; i++) {
         const s0 = i / samples;
         const s1 = (i + 1) / samples;
-        const p0 = this.state.samplePath(this.state.points, s0);
-        const p1 = this.state.samplePath(this.state.points, s1);
+        const p0 = line(s0);
+        const p1 = line(s1);
         const [x0, y0] = this.worldToCanvas(p0[0], p0[1]);
         const [x1, y1] = this.worldToCanvas(p1[0], p1[1]);
         const isHit = violationBins.has(i);
@@ -301,44 +350,52 @@ export class FlightMapCanvas {
         ctx.lineTo(x1, y1);
         ctx.stroke();
       }
+    }
 
-      // Direction arrow & live camera playhead
-      const camXZ = this.state.samplePath(this.state.points, this.state.playheadS);
-      const aheadXZ = this.state.samplePath(this.state.points, (this.state.playheadS + 0.02) % 1);
-      const [px, py] = this.worldToCanvas(camXZ[0], camXZ[1]);
-      const [ax, ay] = this.worldToCanvas(aheadXZ[0], aheadXZ[1]);
-      const angle = Math.atan2(ay - py, ax - px);
-
-      // Sightline from camera to Look-At target
-      if (this.state.lookMode === 'subject') {
-        const [tx, ty] = this.worldToCanvas(this.state.lookTarget[0], this.state.lookTarget[2]);
-        ctx.save();
-        ctx.setLineDash([4, 4]);
-        ctx.strokeStyle = 'rgba(250,204,21,0.55)';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.lineTo(tx, ty);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      ctx.save();
-      ctx.translate(px, py);
-      ctx.rotate(angle);
-      ctx.fillStyle = '#4ade80';
-      ctx.strokeStyle = '#052e16';
-      ctx.lineWidth = 1.5;
+    if (this.state.trail.length > 1) {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.6;
       ctx.beginPath();
-      ctx.moveTo(10, 0);
-      ctx.lineTo(-7, -6);
-      ctx.lineTo(-4, 0);
-      ctx.lineTo(-7, 6);
-      ctx.closePath();
-      ctx.fill();
+      for (const spot of this.state.trail) ctx.lineTo(...this.worldToCanvas(...spot));
+      ctx.stroke();
+    }
+
+    // Direction arrow & live camera playhead
+    const [px, py] = this.worldToCanvas(...camera.spot);
+    const [ax, ay] = this.worldToCanvas(...camera.toward);
+    const angle = Math.atan2(ay - py, ax - px);
+
+    // Sightline from camera to Look-At target
+    if (this.state.lookTarget) {
+      const [tx, ty] = this.worldToCanvas(this.state.lookTarget[0], this.state.lookTarget[2]);
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = 'rgba(250,204,21,0.55)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(tx, ty);
       ctx.stroke();
       ctx.restore();
     }
+
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(angle);
+    ctx.fillStyle = '#4ade80';
+    ctx.strokeStyle = '#052e16';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(10, 0);
+    ctx.lineTo(-7, -6);
+    ctx.lineTo(-4, 0);
+    ctx.lineTo(-7, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    this.drawViews();
 
     // Active freehand stroke preview
     if (this.rawStroke.length > 1) {
@@ -367,7 +424,7 @@ export class FlightMapCanvas {
     });
 
     // Look-At target crosshair (when in subject mode)
-    if (this.state.lookMode === 'subject') {
+    if (this.state.lookTarget) {
       const [tx, ty] = this.worldToCanvas(this.state.lookTarget[0], this.state.lookTarget[2]);
       ctx.strokeStyle = '#facc15';
       ctx.lineWidth = 1.8;
@@ -378,6 +435,42 @@ export class FlightMapCanvas {
       ctx.moveTo(tx, ty - 11);
       ctx.lineTo(tx, ty + 11);
       ctx.stroke();
+    }
+  }
+
+  /** Placed views: a number, and which way each one looks. */
+  private drawViews(): void {
+    const { ctx } = this;
+    const { views, selected } = this.state!;
+    const numbered = views.map((view, i) => ({ ...view, i }));
+    // The selected one on top.
+    for (const { spot, toward, i } of [...numbered.filter(({ i }) => i !== selected), ...numbered.filter(({ i }) => i === selected)]) {
+      const [x, y] = this.worldToCanvas(...spot);
+      const [tx, ty] = this.worldToCanvas(...toward);
+      const chosen = i === selected;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.fillStyle = ctx.strokeStyle = chosen ? '#ffffff' : '#7dd3fc';
+      ctx.save();
+      ctx.rotate(Math.atan2(ty - y, tx - x));
+      ctx.beginPath();
+      ctx.moveTo(VIEW_SIZE + 11, 0);
+      ctx.lineTo(VIEW_SIZE - 1, -9);
+      ctx.lineTo(VIEW_SIZE - 1, 9);
+      ctx.fill();
+      ctx.restore();
+      ctx.beginPath();
+      ctx.arc(0, 0, VIEW_SIZE, 0, Math.PI * 2);
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.fillStyle = chosen ? '#0284c7' : '#0f172a';
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `600 ${i < 9 ? 20 : 17}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(i + 1), 0, 1);
+      ctx.restore();
     }
   }
 
