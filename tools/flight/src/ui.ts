@@ -128,7 +128,6 @@ export function mountFlightTool(container: HTMLElement, host?: FlightHostContext
       <hr>
       <div class="ui-row fill">
         <button type="button" class="fl-btn primary tray-io" data-action="export-flight" title="Save .flight.json to the File Tray and download">Export .flight.json</button>
-        <a class="btn fl-btn" href="https://splat-flight.monroesawesome.workers.dev/" target="_blank" rel="noreferrer">Hosted Bridge ↗</a>
       </div>
       <details class="fl-details">
         <summary class="ui-label">JSON</summary>
