@@ -150,7 +150,7 @@ try:
         run('merge', 'remove_landmark', id='4')
         click('Undo')
         merge = run('merge', 'get_state')
-        if merge['status'] != 'Fits well' or len(merge['spots']) != 4:
+        if [spot['fits'] for spot in merge['spots']] != ['good'] * 4:
             raise RuntimeError('The splats do not fit: ' + json.dumps(merge))
         print('Saves', run('hub', 'save', what='Merged Splat', download=False)['name'], flush=True)
         wait_for("document.querySelector('.splat-btn').textContent.includes('first-merged')")

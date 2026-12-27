@@ -87,6 +87,15 @@ describe('fineTune', () => {
     expect(transform.scale / truth.scale).toBeCloseTo(1, 2);
   });
 
+  it('goes by the surfaces when a click was far off', () => {
+    const far = [spots[0], spots[1], spot('3', [0, 0, 1.6], [0.35, 0.1, -0.3])];
+    const rough = fitSpots(far).solved!.transform;
+    expect(farthest(rough)).toBeGreaterThan(0.3);
+    const { transform, kept } = fineTune(source, target, rough, 6, far);
+    expect(kept).toBeNull();
+    expect(farthest(transform)).toBeLessThan(0.02);
+  });
+
   it('keeps the fit when it is as good as it gets, or when the splats hardly overlap', () => {
     const { transform } = fineTune(source, target, start, 6, spots);
     expect(fineTune(source, target, transform, 6, spots)).toMatchObject({ transform, kept: 'worse' });

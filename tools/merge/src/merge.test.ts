@@ -28,7 +28,7 @@ describe('Merge', () => {
     for (const { target, source } of landmarks) {
       steps.push({ ...steps.current, spots: putSpot(steps.current.spots, 'target', target) });
       steps.push({ ...steps.current, spots: putSpot(steps.current.spots, 'source', source) });
-      expect(say()).toBe(steps.current.spots.length < 3 ? 'Click the same spot in both' : 'Fits well');
+      expect(say()).toBe(steps.current.spots.length < 3 ? 'Click the same spot in both' : 'Fits roughly. Try Fine-Tune');
     }
     expect(steps.current.spots.map((s) => s.id)).toEqual(['1', '2', '3', '4']);
     const { transform, grades } = judge(steps.current);
@@ -40,6 +40,8 @@ describe('Merge', () => {
     steps.undo();
     expect(say()).toBe('Click the same spot in both');
     steps.redo();
+    expect(say()).toBe('Fits roughly. Try Fine-Tune');
+    steps.push({ ...steps.current, tuned: transform });
     expect(say()).toBe('Fits well');
   });
 

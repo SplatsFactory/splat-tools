@@ -86,6 +86,8 @@ const OVERLAP = 0.08;
 /** Fainter and bigger splats are haze, not surface. */
 const SOLID = 0.3;
 const BIG = 0.02;
+/** A fit that closes this much of the gap between the surfaces is right, even where the clicks were not. */
+const SURE = 0.5;
 
 function surface({ count, positions, scales, opacities }: SplatCloud, biggest: number, limit = Infinity): Vec3[] {
   const points: Vec3[] = [];
@@ -108,7 +110,7 @@ export interface FineTuned {
 
 /**
  * Improves a fit where the splats overlap. `long` is the size of the target. Nearest points alone are easily
- * pleased, so splats that weren't used have the last word, and the spots may not be pulled apart.
+ * pleased, so splats that weren't used have the last word. The spots may only be pulled apart for a much better fit.
  */
 export function fineTune(source: SplatCloud, target: SplatCloud, start: Sim3Transform, long: number, spots: readonly Spot[] = []): FineTuned {
   const ground = surface(target, long * BIG);
@@ -140,6 +142,7 @@ export function fineTune(source: SplatCloud, target: SplatCloud, start: Sim3Tran
   const pairs = spots.filter(isPair);
   const pulled = (fit: Sim3Transform) => Math.max(0, ...pairs.map((p) => gap(fit, p)));
   const free = pairs.length ? spread(pairs.map((p) => p.target)).long * BAD : 0;
-  const better = distance(transform) < distance(start) * 0.99 && pulled(transform) <= Math.max(pulled(start) * 2, free);
+  const left = distance(transform) / distance(start);
+  const better = left < SURE || (left < 0.99 && pulled(transform) <= Math.max(pulled(start) * 2, free));
   return better ? { transform, overlap, kept: null } : { transform: start, overlap, kept: 'worse' };
 }

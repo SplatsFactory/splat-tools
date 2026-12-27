@@ -40,17 +40,23 @@ export interface Judged extends SpotFit {
 export function judge({ spots, tuned }: MergeStep): Judged {
   const fit = fitSpots(spots);
   const transform = tuned ?? fit.solved?.transform ?? null;
-  return { ...fit, transform, grades: new Map(spots.map((s) => [s.id, transform && gradeSpot(s, spots, transform)])) };
+  const grade = (spot: Spot) => {
+    const found = transform && gradeSpot(spot, spots, transform);
+    // Fine-Tune goes by the surfaces, so a click that was a bit off is no longer in the way.
+    return tuned && found === 'bad' && spot.id !== fit.odd ? 'off' : found;
+  };
+  return { ...fit, transform, grades: new Map(spots.map((s) => [s.id, grade(s)])) };
 }
 
 /** What to do next, in one line. */
 export function advice({ second, tuned, made }: MergeStep, { trouble, odd, grades }: Judged): string {
   if (!second) return made ? 'Merged. Undo takes it apart' : '';
+  if (tuned) return 'Fits well';
   if (trouble === 'line') return 'The spots are in one line. Click one beside it';
   if (trouble === 'mismatch') return grades.size > 3 ? 'The spots don’t match. Check each one' : 'One spot doesn’t match. Move it, or click a fourth';
   if (trouble) return 'Click the same spot in both';
   if (odd) return `Spot ${odd} doesn’t match. Move it or remove it`;
-  if (tuned || [...grades.values()].every((g) => g !== 'off' && g !== 'bad')) return 'Fits well';
+  // Three clicks always agree with each other, so they can't tell how good the fit is.
   return 'Fits roughly. Try Fine-Tune';
 }
 
