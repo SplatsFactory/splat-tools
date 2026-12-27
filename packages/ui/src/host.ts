@@ -29,6 +29,16 @@ export interface OpenSplat {
   readonly work: {
     solids?: History<SolidState>;
     path?: FlightDocumentV1;
+    /** How the running water was left, once it ran on the Water page. What was marked is in `solids`, with its level. */
+    water?: {
+      /** Whether someone changed anything about it. */
+      readonly changed: boolean;
+      readonly sun: number;
+      /** Water over the floor where none was marked. At a spring, how far the tap is open. */
+      readonly depth: number | null;
+      /** The marked water that ran. */
+      readonly which: string | null;
+    };
     sky?: {
       config: FixSkyConfigV1;
       /** Once the sky is in the splat: the splat without it. */
@@ -74,8 +84,8 @@ export interface SaveItem {
 export interface Page {
   /** What Record films. */
   canvas?(): HTMLCanvasElement | null;
-  /** Pages that only draw when something changes keep drawing while this is on. */
-  recording?(on: boolean): void;
+  /** Pages that only draw when something changes keep drawing while this is on. The film starts once the page is ready for it. */
+  recording?(on: boolean): void | Promise<void>;
   look?(): Look | null;
   /** Another splat was opened. True when the page took care of it, otherwise the hub starts the page again. */
   changed?(): boolean;

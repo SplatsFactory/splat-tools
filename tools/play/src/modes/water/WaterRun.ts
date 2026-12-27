@@ -28,6 +28,13 @@ const MIN_FLOOR_COVER = 0.25;
 const SPRING_CELLS = 320;
 /** Seconds the drain stays open after the depth is lowered. */
 const DRAIN_SECONDS = 4;
+/** Below 30 fps the water slows down instead of taking steps too long to stay stable. */
+const LONGEST_STEP = 1 / 30;
+/** Steps to take at once while nobody watches. More would keep the card from drawing, fewer spend longer waiting than running. */
+const STEPS_AT_ONCE = 60;
+/** Seconds until water that was just let in has settled, and until a tap that was just opened fills its pool. */
+const RESTS = 8;
+const SPRING_RESTS = 24;
 
 type SharedLook = Omit<WaterLook, 'sky' | 'shore' | 'moving' | 'nearby'>;
 
@@ -170,10 +177,16 @@ export class WaterRun {
     this.look = { ...base, ...next.look, sky: next.sky, nearby };
     this.draw(next.scene);
     old?.dispose();
-    renderer.toneMappingExposure = this.plainExposure * (next.exposure ?? 1);
-    (this.scene as BackdropScene).backgroundNode = next.outdoors ? outdoorBackdrop(next.sky) : this.plainBackdrop;
+    this.light();
     this.setSun(this.sunDeg);
     this.startOver();
+  }
+
+  /** Gives the view the light and the backdrop that suit this water. */
+  light(): void {
+    const { exposure = 1, outdoors, sky } = this.setup;
+    this.renderer.toneMappingExposure = this.plainExposure * exposure;
+    (this.scene as BackdropScene).backgroundNode = outdoors ? outdoorBackdrop(sky) : this.plainBackdrop;
   }
 
   /** Draws this water in a splat. The water runs on when more of the same splat takes its place. */
@@ -224,25 +237,42 @@ export class WaterRun {
     return this.view?.splats.activeCount ?? null;
   }
 
-  startOver(): void {
+  startOver(depth?: number): void {
     const { setup, sim, table } = this;
     if (setup.lake) {
-      this.depth = setup.depth;
+      this.depth = depth ?? setup.depth;
       sim.fill(sim.bed.floorY + this.depth);
       this.poured = table.volumeFor(sim.bed.floorY + this.depth);
     } else if (setup.spring) {
       // The hollow holds a little water already. The tap opens on a dry ledge.
-      this.depth = setup.depth;
+      this.depth = depth ?? setup.depth;
       sim.fill(setup.spring.shape.pool.start);
       this.spring?.clear();
       this.poured = 0;
     } else {
+      this.depth = depth ?? this.depth;
       sim.clear();
       this.poured = 0;
     }
     this.dropped = 0;
     this.touchSeconds = 0;
     this.drainSeconds = 0;
+  }
+
+  /** Runs on without drawing until the water has come to rest: nothing is left to pour, and what falls has landed. False if it was disposed of before. */
+  async settle(): Promise<boolean> {
+    const { setup, sim, table } = this;
+    const level = sim.bed.floorY + this.depth;
+    if (!setup.lake && !setup.spring && this.floorFound) {
+      sim.fill(level);
+      this.poured = table.volumeFor(level);
+    }
+    for (let left = Math.ceil((setup.spring ? SPRING_RESTS : RESTS) / LONGEST_STEP); left > 0; left -= STEPS_AT_ONCE) {
+      for (let k = 0; k < STEPS_AT_ONCE; k++) this.step(LONGEST_STEP);
+      await this.device.queue.onSubmittedWorkDone();
+      if (!this.view) return false;
+    }
+    return true;
   }
 
   setSun(degrees: number): void {
@@ -328,10 +358,14 @@ export class WaterRun {
 
   /** Runs the water for one frame and draws the images its surface needs. Call right before the scene is drawn. */
   frame(dt: number, camera: THREE.PerspectiveCamera, width: number, height: number, timing?: GPUComputePassTimestampWrites): void {
+    if (!this.view) return;
+    this.step(this.paused ? 0 : Math.min(dt, LONGEST_STEP), timing);
+    this.view.render(this.renderer, this.scene, camera, width, height, this.sim.ballCount);
+  }
+
+  private step(seconds: number, timing?: GPUComputePassTimestampWrites): void {
     const { setup, sim, view, table, spring, device } = this;
     if (!view) return;
-    // Below 30 fps the water slows down instead of taking steps too long to stay stable.
-    const seconds = this.paused ? 0 : Math.min(dt, 1 / 30);
     this.clock += seconds;
     const wanted = setup.spring ? 0 : table.volumeFor(sim.bed.floorY + this.depth);
     const pouring = this.floorFound && !setup.lake && this.poured < wanted - 1e-6;
@@ -371,7 +405,6 @@ export class WaterRun {
     sim.encode(encoder, seconds, timing);
     this.moving?.encode(encoder, seconds);
     device.queue.submit([encoder.finish()]);
-    view.render(this.renderer, this.scene, camera, width, height, sim.ballCount);
   }
 
   dispose(): void {
@@ -379,6 +412,7 @@ export class WaterRun {
     this.renderer.toneMappingExposure = this.plainExposure;
     (this.scene as BackdropScene).backgroundNode = this.plainBackdrop;
     this.view?.dispose();
+    this.view = null;
     this.moving?.dispose();
     (this.sim as WaterSim | undefined)?.dispose();
   }
