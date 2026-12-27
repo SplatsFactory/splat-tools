@@ -11,10 +11,12 @@ import { bedAt } from './bedMap';
 import { fileWaterSetup } from './fileWater';
 import {
   FULL_WATER_BUDGET,
+  levelFor,
   WATER_QUALITY_LEVELS,
   WaterQualityGovernor,
   readDeviceHints,
   selectWaterBudget,
+  type Quality,
   type WaterQualityProfile,
   type WaterStartupBudget
 } from './waterQuality';
@@ -26,6 +28,9 @@ export interface OpenWater {
   readonly setup: WaterSetup;
   readonly scale: number;
 }
+
+/** Holds on every page until the site is loaded again, so a choice that is too much for a device does not come back. */
+let quality: Quality = 'auto';
 
 /** Chooses initial memory, grid, and splat prefix limits for the current browser and GPU. */
 export const waterBudgetFor = (device?: GPUDevice | null): WaterStartupBudget => selectWaterBudget(readDeviceHints(device));
@@ -114,11 +119,12 @@ export class SplatWater implements Guest {
         if (left.depth !== null) this.run.startOver(left.depth * this.lengths);
       }
       this.wasFilming = view.filming;
-      this.applyProfile(this.wasFilming ? WATER_QUALITY_LEVELS[0] : this.governor.profile);
+      this.applyProfile(this.wasFilming ? WATER_QUALITY_LEVELS[0] : this.profile);
       this.governor.warmup(performance.now());
       view.splatCountOverride = () => this.run.activeSplatCount;
       view.extraPerf = () => ({
-        qualityLevel: this.view.filming ? 0 : this.governor.currentLevel,
+        quality,
+        qualityLevel: this.view.filming ? 0 : this.profile.level,
         qualityFloor: this.governor.floorLevel
       });
     } catch (error) {
@@ -131,13 +137,28 @@ export class SplatWater implements Guest {
   setFilming(on: boolean): void {
     if (on === this.wasFilming) return;
     this.wasFilming = on;
-    if (on) {
-      this.applyProfile(WATER_QUALITY_LEVELS[0]);
-    } else {
-      this.applyProfile(this.governor.profile);
-      this.governor.warmup(performance.now());
-      this.lastTickMs = 0;
-    }
+    if (on) this.applyProfile(WATER_QUALITY_LEVELS[0]);
+    else this.useProfile();
+  }
+
+  get quality(): Quality {
+    return quality;
+  }
+
+  /** Films stay at full quality. */
+  set quality(next: Quality) {
+    quality = next;
+    if (!this.wasFilming) this.useProfile();
+  }
+
+  private get profile(): WaterQualityProfile {
+    return WATER_QUALITY_LEVELS[levelFor(quality, this.governor.currentLevel)];
+  }
+
+  private useProfile(): void {
+    this.applyProfile(this.profile);
+    this.governor.warmup(performance.now());
+    this.lastTickMs = 0;
   }
 
   private applyProfile(profile: WaterQualityProfile): void {
@@ -149,9 +170,8 @@ export class SplatWater implements Guest {
     const filming = this.view.filming;
     if (filming !== this.wasFilming) this.setFilming(filming);
     const now = performance.now();
-    if (this.lastTickMs > 0 && !this.run.paused && !document.hidden && !filming) {
-      const next = this.governor.sample(now - this.lastTickMs, now);
-      if (next) this.applyProfile(next);
+    if (this.lastTickMs > 0 && !this.run.paused && !document.hidden && !filming && quality !== 'full') {
+      if (this.governor.sample(now - this.lastTickMs, now)) this.applyProfile(this.profile);
     }
     this.lastTickMs = now;
     this.run.frame(dt, camera, width, height);
