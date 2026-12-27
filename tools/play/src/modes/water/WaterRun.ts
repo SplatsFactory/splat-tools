@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { WebGPURenderer } from 'three/webgpu';
 import { outdoorBackdrop, type BackdropScene } from '../../splat/backdrop';
+import type { GaussianSplatScene } from '../../splat/types';
 import type { WebGPUSplatOptions } from '../../splat/WebGPUSplatMesh';
 import { bedAt, buildBedMap, clearestSpot, hoseArea, levelFloorCover, volumeAtLevel, type BedMap } from './bedMap';
 import { Falls } from './Falls';
@@ -96,6 +97,7 @@ export class WaterRun {
   clock = 0;
   onSort: WaterView['splats']['onSort'] = null;
 
+  private look!: WaterLook;
   private moving: MovingWater | null = null;
   private spring: Spring | null = null;
   private table!: ReturnType<typeof levelTable>;
@@ -132,7 +134,7 @@ export class WaterRun {
       : source
         ? buildSpringBed(source.shape, source.beds, paths, SPRING_CELLS)
         : buildBedMap(next.scene, { cells: CELLS });
-    const old = { sim: this.sim as WaterSim | undefined, moving: this.moving };
+    const old = this.sim as WaterSim | undefined;
     const sim = (this.sim = new WaterSim(
       renderer,
       device,
@@ -146,9 +148,6 @@ export class WaterRun {
     const base: Omit<WaterLook, 'sky'> = lake ? { ...LAKE_LOOK, gravity, shore: lake.shore } : source ? SPRING_LOOK : ROOM_LOOK;
     sim.lightsBed = next.look?.clear ?? !lake;
     this.spring = source ? new Spring(next.scene, paths) : null;
-    const falls = lake?.spill ? new Falls(renderer, device, sim, next.scene, lake.spill, gravity) : null;
-    if (falls) falls.heavy = next.heavy ?? 1;
-    this.moving = this.spring ?? falls;
     this.table = levelTable(bed, 1.4);
     if (lake || source) {
       sim.hose = next.source ? [next.source[0], next.source[2], 0.18] : [...(next.dropAt ?? [0, 0]), 0.35];
@@ -161,8 +160,25 @@ export class WaterRun {
       this.floorFound = levelFloorCover(next.scene, bed) >= MIN_FLOOR_COVER;
     }
     this.pourArea = Math.max(0.01, hoseArea(bed, ...sim.hose));
-    const look: WaterLook = { ...base, ...next.look, sky: next.sky, moving: this.moving ?? undefined };
-    const drawn = this.moving?.scene ?? next.scene;
+    this.look = { ...base, ...next.look, sky: next.sky };
+    this.draw(next.scene);
+    old?.dispose();
+    renderer.toneMappingExposure = this.plainExposure * (next.exposure ?? 1);
+    (this.scene as BackdropScene).backgroundNode = next.outdoors ? outdoorBackdrop(next.sky) : this.plainBackdrop;
+    this.setSun(this.sunDeg);
+    this.startOver();
+  }
+
+  /** Draws this water in a splat. The water runs on when more of the same splat takes its place. */
+  draw(splat: GaussianSplatScene): void {
+    const { renderer, device, sim, setup } = this;
+    const old = this.moving;
+    const spill = setup.lake?.spill;
+    const falls = spill ? new Falls(renderer, device, sim, splat, spill, gravityFor(setup)) : null;
+    if (falls) falls.heavy = setup.heavy ?? 1;
+    this.moving = this.spring ?? falls;
+    const look: WaterLook = { ...this.look, moving: this.moving ?? undefined };
+    const drawn = this.moving?.scene ?? splat;
     if (this.view) {
       this.view.use(sim, look, drawn);
     } else {
@@ -170,12 +186,7 @@ export class WaterRun {
       this.view.splats.onSort = (...args) => this.onSort?.(...args);
       this.group.add(this.view.group);
     }
-    old.sim?.dispose();
-    old.moving?.dispose();
-    renderer.toneMappingExposure = this.plainExposure * (next.exposure ?? 1);
-    (this.scene as BackdropScene).backgroundNode = next.outdoors ? outdoorBackdrop(next.sky) : this.plainBackdrop;
-    this.setSun(this.sunDeg);
-    this.startOver();
+    old?.dispose();
   }
 
   startOver(): void {
