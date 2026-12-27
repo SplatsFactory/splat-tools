@@ -145,7 +145,7 @@ export class WaterRun {
       device,
       bed,
       lake
-        ? { gravity, openBorder: next.openBorder ?? 0.7, breeze: 0, ballScale: next.ballScale ?? 0.45 }
+        ? { gravity, openBorder: next.openBorder ?? 0.7, breeze: next.breeze ?? 0, ballScale: next.ballScale ?? 0.45 }
         : source
           ? { breeze: 0.4, ballScale: 0.4 }
           : {}
@@ -153,7 +153,7 @@ export class WaterRun {
     const base: Omit<WaterLook, 'sky'> = lake ? { ...LAKE_LOOK, gravity, shore: lake.shore } : source ? SPRING_LOOK : ROOM_LOOK;
     sim.lightsBed = next.look?.clear ?? !lake;
     this.spring = water ? new Spring(next.scene, water) : null;
-    this.table = levelTable(bed, 1.4);
+    this.table = levelTable(bed, Math.max(1.4, next.depths[1] * 1.05));
     if (lake || source) {
       sim.hose = next.source ? [next.source[0], next.source[2], 0.18] : [...(next.dropAt ?? [0, 0]), 0.35];
       this.floorFound = true;
@@ -195,7 +195,8 @@ export class WaterRun {
     if (this.view) {
       this.view.use(sim, look, drawn);
     } else {
-      this.view = new WaterView(drawn, sim, look, this.splatOptions);
+      // From far away the offset would put the deck behind the walls of a pool.
+      this.view = new WaterView(drawn, sim, look, look.basin ? { ...this.splatOptions, depthBias: 0 } : this.splatOptions);
       this.view.splats.onSort = (...args) => this.onSort?.(...args);
       this.group.add(this.view.group);
     }
@@ -260,7 +261,7 @@ export class WaterRun {
     }
     const { table, sim } = this;
     const before = table.volumeFor(sim.bed.floorY + this.depth);
-    this.depth = Math.min(1.2, Math.max(0, value));
+    this.depth = Math.min(Math.max(1.2, this.setup.depths[1]), Math.max(0, value));
     const wanted = table.volumeFor(sim.bed.floorY + this.depth);
     // Lowering drains everywhere at once; raising turns the hose back on.
     if (wanted < before && wanted < this.poured) {

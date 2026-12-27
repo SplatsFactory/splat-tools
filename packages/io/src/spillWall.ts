@@ -39,6 +39,19 @@ export interface Edge {
   readonly side: 1 | -1;
 }
 
+/** Distance from a point to the nearest spot on an outline. */
+export function distanceToOutline(outline: readonly (readonly [number, number])[], x: number, z: number): number {
+  let best = Infinity;
+  for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+    const [ax, az] = outline[j];
+    const [dx, dz] = [outline[i][0] - ax, outline[i][1] - az];
+    const run = dx * dx + dz * dz;
+    const t = run > 0 ? Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / run)) : 0;
+    best = Math.min(best, (ax + dx * t - x) ** 2 + (az + dz * t - z) ** 2);
+  }
+  return Math.sqrt(best);
+}
+
 export function insideOutline(outline: readonly (readonly [number, number])[], x: number, z: number): boolean {
   let inside = false;
   for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {

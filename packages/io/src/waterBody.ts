@@ -1,7 +1,8 @@
-import type { Vec3, WaterBodyV1 } from '@splat-tools/contracts';
+import type { Vec3, WaterBodyV1, WaterPoolV1 } from '@splat-tools/contracts';
 import { clearWater, type SplatCloud } from './clearWater';
 import type { SplatCloudForCollision } from './collisionHull';
 import { commonHeights, flatPatches, STEP, type FlatPatch } from './film';
+import { findPool, FREEBOARD } from './pool';
 import { isOutdoors, scanShape, type ScanShape } from './scanShell';
 import { findShore, scanExtent, type Point2, type ScanExtent, type Shore } from './shore';
 import { dropHeight, edgeOf, insideOutline, readSpillWall, type Spill } from './spillWall';
@@ -62,15 +63,40 @@ function commonLevel(patches: readonly FlatPatch[], { outline }: Shore, about: n
   return Math.abs(usual - about) > step * 2 && here * 2 >= best.count ? about : usual;
 }
 
+/** How deep a pool is where nothing tells, as a share of the side of a square as big as it: 1.2 m in most. */
+const POOL_DEPTH = 0.2;
+
+/** Makes a body of water a pool, with a level floor and a guess at whatever the scan does not show. */
+export function asPool(body: WaterBodyV1, seen: Partial<WaterPoolV1> = {}): WaterBodyV1 {
+  const side = Math.sqrt(outlineArea(body.outline));
+  const still = { ...body };
+  delete still.spill;
+  delete still.source;
+  return { ...still, floorY: body.scannedLevel - side * POOL_DEPTH, clarity: 0.85, pool: { rim: body.scannedLevel + side * FREEBOARD, ...seen } };
+}
+
+/** Makes a pool a pond or a lake again. */
+export function asLake(body: WaterBodyV1, long: number): WaterBodyV1 {
+  const still = { ...body };
+  delete still.pool;
+  return { ...still, floorY: body.scannedLevel - long * DEPTH, clarity: 0.15 };
+}
+
 /** Starts a body of water from one point on it. Off the water that is a round pool to shape by hand. */
 export function startWater(
-  cloud: SplatCloudForCollision,
+  cloud: SplatCloud,
   at: readonly [number, number, number],
   id: string,
   label: string,
   shape: ScanShape = scanShape(cloud)
 ): { body: WaterBodyV1; found: boolean } {
   const { long } = shape;
+  const basin = findPool(cloud, at, shape);
+  if (basin) {
+    const { outline, level, ...seen } = basin;
+    const body: WaterBodyV1 = { id, label, outline, level, scannedLevel: level, floorY: level, scanned: 'remove', flow: 0.5, clarity: 1 };
+    return { body: asPool(body, seen), found: true };
+  }
   let shore = findShore(cloud, at, shape);
   let level = at[1];
   // Where someone clicks should not matter: read the height off the whole lake, then look again.
@@ -174,6 +200,7 @@ export function spillOf(cloud: SplatCloudForCollision, body: WaterBodyV1, extent
 export function levelRange(body: WaterBodyV1, spill: Spill | null): [number, number] {
   const { scannedLevel, floorY } = body;
   const depth = scannedLevel - floorY;
+  if (body.pool) return [floorY + depth * 0.15, body.pool.rim];
   const lip = lipOf(body);
   if (!spill || lip === undefined) return [floorY + depth * 0.15, scannedLevel + depth * 0.6];
   const over = Math.max(1e-4, dropHeight(spill.wall) * OVERFLOW);
@@ -197,7 +224,7 @@ export function prepareWater(cloud: SplatCloud, bodies: readonly WaterBodyV1[]):
     if (body.scanned !== 'remove') continue;
     clean = clearWater(
       clean,
-      { outline: body.outline, level: body.scannedLevel, spill: spill ?? undefined, dry: body.spill?.dry },
+      { outline: body.outline, level: body.scannedLevel, spill: spill ?? undefined, dry: body.spill?.dry, rim: body.pool?.rim },
       extent
     ).cloud;
   }
@@ -233,7 +260,7 @@ export function nearestOnOutline(outline: readonly Point2[], [x, z]: Point2): On
 }
 
 /** The outline from one spot on it to another, in the order its points run. */
-function section(outline: readonly Point2[], from: OnOutline, to: OnOutline): Point2[] {
+export function section(outline: readonly Point2[], from: OnOutline, to: OnOutline): Point2[] {
   const n = outline.length;
   const out: Point2[] = [from.point];
   let steps = (to.segment - from.segment + n) % n;

@@ -1,5 +1,5 @@
-import type { ColliderDocumentV1, WaterBodyV1 } from '@splat-tools/contracts';
-import { columnAt, dropHeight, isOutdoors, levelRange, lipOf, pickSurface, prepareWater, scanExtent, scanShape, type ScanExtent, type Spill, type SplatCloud } from '@splat-tools/io';
+import type { ColliderDocumentV1, Vec3, WaterBodyV1 } from '@splat-tools/contracts';
+import { columnAt, dropHeight, isOutdoors, levelRange, lipOf, pickSurface, poolFloor, prepareWater, scanExtent, scanShape, type ScanExtent, type Spill, type SplatCloud } from '@splat-tools/io';
 import { OUTDOORS } from '../../splat/backdrop';
 import type { GaussianSplatScene } from '../../splat/types';
 import { waterRegion } from './shoreBed';
@@ -13,12 +13,27 @@ const MOST = 9.9;
 /** Beach balls are at least this share of the scan, or no one would see them. */
 const BALL_SHARE = 0.0254;
 
+/** Color of a pool's floor and tiles, where its file does not say. */
+const PLASTER = '#cfd9d8';
+const TILES = '#1d3a5c';
+const COPING = '#8a857d';
+
 const mix = (from: readonly number[], to: readonly number[], t: number) =>
   from.map((v, k) => v * (to[k] / v) ** t) as [number, number, number];
 
-/** How much bigger a scan is while its water runs. */
-export function waterScale({ long }: ScanExtent): number {
-  return long >= FITS[0] && long <= FITS[1] ? 1 : USUAL_LONG / long;
+/** Longest and shortest side of a pool while its water runs. */
+const POOL_SIDES = [3, 25] as const;
+/** Meters around a pool that are simulated too, for the light that shows on its walls. */
+const POOL_PAD = 0.5;
+
+const sideOf = ({ outline }: WaterBodyV1): number =>
+  Math.max(...[0, 1].map((axis) => Math.max(...outline.map((p) => p[axis])) - Math.min(...outline.map((p) => p[axis]))));
+
+/** How much bigger a scan is while its water runs. A pool runs at its real size, so its ripples do too. */
+export function waterScale({ long }: ScanExtent, body?: WaterBodyV1, metersPerUnit = 1): number {
+  if (!body?.pool) return long >= FITS[0] && long <= FITS[1] ? 1 : USUAL_LONG / long;
+  const side = sideOf(body);
+  return Math.min(POOL_SIDES[1], Math.max(POOL_SIDES[0], side * metersPerUnit)) / side;
 }
 
 export function scaleWater(body: WaterBodyV1, k: number): WaterBodyV1 {
@@ -31,7 +46,15 @@ export function scaleWater(body: WaterBodyV1, k: number): WaterBodyV1 {
     scannedLevel: body.scannedLevel * k,
     floorY: body.floorY * k,
     ...(body.spill && { spill: { ...body.spill, line: body.spill.line.map(by) } }),
-    ...(body.source && { source: by(body.source) })
+    ...(body.source && { source: by(body.source) }),
+    ...(body.pool && {
+      pool: {
+        ...body.pool,
+        rim: body.pool.rim * k,
+        ...(body.pool.slope && { slope: body.pool.slope.map(by) as [Vec3, Vec3] }),
+        ...(body.pool.steps && { steps: body.pool.steps.map((s) => ({ ...s, line: s.line.map(by) as typeof s.line })) })
+      }
+    })
   };
 }
 
@@ -108,7 +131,7 @@ function standingIn(cloud: SplatCloud, body: WaterBodyV1, long: number): (x: num
 export function fileWaterSetup(name: string, scan: GaussianSplatScene, document: ColliderDocumentV1, which = 0): WaterSetup | null {
   const saved = document.water?.[which];
   if (!saved) return null;
-  const k = waterScale(scanExtent(scan));
+  const k = waterScale(scanExtent(scan), saved, document.scene?.metersPerUnit);
   const body = scaleWater(saved, k);
   const full = scaleScan(scan, k);
   const extent = scanExtent(full);
@@ -127,6 +150,7 @@ export function fileWaterSetup(name: string, scan: GaussianSplatScene, document:
   const { clarity } = body;
   const outdoors = isOutdoors(scanShape(full));
   const shown = biggestFirst(cloud);
+  if (body.pool) return poolSetup(name, { ...full, ...shown }, body, metersPerUnit, outdoors, long);
   return {
     name,
     scene: { ...full, ...shown },
@@ -155,6 +179,43 @@ export function fileWaterSetup(name: string, scan: GaussianSplatScene, document:
       ripples: whole && metersPerUnit * long < 20 ? 0.012 : 0.028
     },
     dropAt: dropSpot(body, spill)
+  };
+}
+
+/** Clear water that light and sight go through to the floor. */
+function poolSetup(name: string, scene: GaussianSplatScene & SplatCloud, body: WaterBodyV1, metersPerUnit: number, outdoors: boolean, long: number): WaterSetup {
+  const { outline, floorY, clarity, scannedLevel, pool } = body;
+  const { rim, color = PLASTER, tiles = TILES, coping = COPING } = pool!;
+  const region = waterRegion(outline, null, POOL_SIDES[1], POOL_PAD);
+  const [low, high] = levelRange(body, null);
+  const basin = { floor: poolFloor(body), outline, rim, waterline: scannedLevel, floorY, color, tiles, coping };
+  return {
+    name,
+    scene,
+    depth: body.level - floorY,
+    depths: [low - floorY, high - floorY],
+    sky: OUTDOORS.sky,
+    outdoors,
+    exposure: outdoors ? OUTDOORS.exposure : 1,
+    sunAzimuthDeg: 60,
+    metersPerUnit,
+    ...overlooking(body, scene),
+    maxDistance: long,
+    far: long * 5,
+    lake: { region, shore: outline, floorY, basin },
+    openBorder: 0,
+    breeze: 1,
+    ballScale: 1 / metersPerUnit,
+    look: {
+      absorb: mix([1.7, 0.8, 0.9], [0.34, 0.07, 0.045], clarity),
+      tint: mix([0.03, 0.075, 0.06], [0.012, 0.09, 0.11], clarity),
+      clear: true,
+      mirrorReach: 5,
+      ripples: 0.006,
+      shore: undefined,
+      basin
+    },
+    dropAt: dropSpot(body, null)
   };
 }
 

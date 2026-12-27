@@ -1,5 +1,8 @@
 import type { Vec3, WaterBodyV1 } from '@splat-tools/contracts';
 import {
+  asLake,
+  asPool,
+  depthRange,
   drawOnOutline,
   freeId,
   LENGTH,
@@ -10,11 +13,15 @@ import {
   outlineBetween,
   pickAround,
   pickWater,
+  poolDepths,
   simplifyLine,
   spillOf,
   startWater,
+  withDepths,
   withOutline,
+  withSlope,
   withSpill,
+  withSteps,
   type Point2,
   type SolidState,
   type Spill
@@ -38,7 +45,7 @@ import { customWaterSetup } from '../../play/src/modes/water/waterScenes';
 import { isTurned } from '../../play/src/splat/openSplat';
 import { SplatView } from '../../play/src/splat/SplatView';
 import { commit, showOpen, type Shown } from '../../play/src/splat/work';
-import { Marks, MARKS, type Mark } from './marks';
+import { Marks, MARKS, marksOf, type Mark } from './marks';
 import { Running } from './running';
 import './water.css';
 
@@ -48,7 +55,9 @@ const SUN = [25, 85] as const;
 const HINTS: Partial<Record<Mark, string>> = {
   'Spill Edge': 'Click both ends of the edge the water runs over',
   Source: 'Click where water pours in',
-  'Dry Patch': 'Click both ends of the dry stretch'
+  'Dry Patch': 'Click both ends of the dry stretch',
+  Steps: 'Click both ends of the line where the steps meet the floor',
+  Slope: 'Click where the floor starts to go down, then where it ends'
 };
 
 const PANEL =
@@ -58,12 +67,15 @@ const PANEL =
   `</div><div data-for="edit" hidden>` +
   section('Edit Water', button('Run Water', 'Run Water', 'class="primary"'), '<div class="wt-list" data-bodies></div>', row('Add Water')) +
   `<div data-body>` +
-  section('Mark', row('Outline', 'Spill Edge'), row('Source', 'Dry Patch'), '<button type="button" data-action="Delete Mark"></button>') +
+  section('Kind', row('Lake', 'Pool')) +
+  section('Mark', row('Outline', 'Spill Edge', 'Steps', 'Slope'), row('Source', 'Dry Patch'), '<button type="button" data-action="Delete Mark"></button>') +
   section('Water in the Splat', row('Keep', 'Remove')) +
   section(
     'Look',
     slider('edit-level', 'Level', 0, 1, 'any'),
     slider('flow', 'Flow', 0, 1, 0.01),
+    slider('depth', 'Depth', 0, 1, 'any'),
+    slider('deep-end', 'Deep End', 0, 1, 'any'),
     slider('clarity', 'Clarity', 0, 1, 0.01),
     slider('length', 'Length of the Splat', Math.log10(LENGTH.min), Math.log10(LENGTH.max), 0.002)
   ) +
@@ -72,6 +84,11 @@ const PANEL =
 const point2 = (v: unknown): Point2 => {
   if (!Array.isArray(v) || v.length !== 2 || !v.every(Number.isFinite)) throw new Error('Expected [x, z]');
   return [v[0], v[1]];
+};
+const twoSpots = (a: Record<string, unknown>): [Point2, Point2] => {
+  const [from, to] = [point2(a.from), point2(a.to)];
+  if (Math.hypot(to[0] - from[0], to[1] - from[1]) < 1e-6) throw new Error('Click two different spots');
+  return [from, to];
 };
 /** Lets the page show that it is busy before a slow part. */
 const breathe = () => new Promise((done) => setTimeout(done, 30));
@@ -115,6 +132,11 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
   const overFloor = (depth: number): number | undefined => {
     const it = body();
     return it ? it.floorY + depth : undefined;
+  };
+  const needPool = (): WaterBodyV1 => {
+    const it = needBody();
+    if (!it.pool) throw new Error('Make this water a pool first');
+    return it;
   };
   const metersPerUnit = () => (draft ?? splat.work.solids!.current).metersPerUnit;
   const fail = (error: unknown) => {
@@ -165,7 +187,9 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
       const at = pickAround(need().cloud, ray.origin.toArray(), ray.direction.toArray());
       if (at) run('markSource', { at });
       else fail('Click a surface');
-    }
+    },
+    steps: (from, to) => run('markSteps', { from, to }),
+    slope: (from, to) => run('markSlope', { from, to })
   });
   view.onDrawn = () => {
     marks.paint();
@@ -241,9 +265,17 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
     frame.enable('Undo', shown?.solids.canUndo ?? false);
     frame.enable('Redo', shown?.solids.canRedo ?? false);
     if (it && shown && !adding) {
-      for (const m of MARKS) frame.press(m, m === mark);
+      const own = marksOf(it);
+      if (mark && !own.includes(mark)) mark = 'Outline';
+      for (const m of MARKS) {
+        frame.show(`[data-action="${m}"]`, own.includes(m));
+        frame.press(m, m === mark);
+      }
+      frame.show('.ui-row:has(> [data-action=Source])', !it.pool);
+      frame.press('Lake', !it.pool);
+      frame.press('Pool', it.pool !== undefined);
       frame.enable('Dry Patch', it.spill !== undefined);
-      const what = { Outline: it, 'Spill Edge': it.spill, Source: it.source, 'Dry Patch': it.spill?.dry }[mark ?? 'Outline'];
+      const what = { Outline: it, 'Spill Edge': it.spill, Source: it.source, 'Dry Patch': it.spill?.dry, Steps: it.pool?.steps?.length, Slope: it.pool?.slope }[mark ?? 'Outline'];
       frame.show('[data-action="Delete Mark"]', Boolean(what));
       frame.rename('Delete Mark', `Delete ${mark && mark !== 'Outline' ? mark : it.label}`);
       frame.press('Keep', it.scanned === 'keep');
@@ -252,6 +284,15 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
       frame.slide('edit-level', it.level, `${over > 0 && !it.spill ? '+' : ''}${lengthText(over)}`, levelRange(it, spillNow(it)));
       frame.slide('flow', it.flow, `${Math.round(it.flow * 100)}%`);
       frame.get<HTMLInputElement>('[data-key=flow]').disabled = !it.spill;
+      const showSlider = (key: string, on: boolean) => frame.show(`.ui-slider:has([data-key=${key}])`, on);
+      showSlider('flow', !it.pool);
+      showSlider('depth', it.pool !== undefined);
+      showSlider('deep-end', it.pool?.slope !== undefined);
+      if (it.pool) {
+        const [from, to] = poolDepths(it);
+        frame.slide('depth', from, lengthText(from * metersPerUnit()), depthRange(it));
+        frame.slide('deep-end', to, lengthText(to * metersPerUnit()), depthRange(it));
+      }
       frame.slide('clarity', it.clarity, `${Math.round(it.clarity * 100)}%`);
       const length = shown.shape.long * metersPerUnit();
       frame.slide('length', Math.log10(length), lengthText(length));
@@ -509,8 +550,18 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
           changeBody({ ...it, source });
         }
       },
+      markSteps: {
+        about: 'Adds steps to the selected pool. They go up from a line between two points on its edge and fill the smaller side',
+        schema: { type: 'object', properties: { from: { type: 'array' }, to: { type: 'array' } }, required: ['from', 'to'] },
+        run: (a) => changeBody(withSteps(needPool(), ...twoSpots(a)))
+      },
+      markSlope: {
+        about: 'Lets the floor of the selected pool go down from one point to another',
+        schema: { type: 'object', properties: { from: { type: 'array' }, to: { type: 'array' } }, required: ['from', 'to'] },
+        run: (a) => changeBody(withSlope(needPool(), ...twoSpots(a)))
+      },
       removeMark: {
-        about: 'Deletes a mark of the selected water. Without its outline the water is gone',
+        about: 'Deletes a mark of the selected water, the last one if it has many. Without its outline the water is gone',
         schema: { type: 'object', properties: { mark: { type: 'string', enum: MARKS } }, required: ['mark'] },
         run: (a) => {
           const it = { ...needBody() };
@@ -523,22 +574,37 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
           if (a.mark === 'Spill Edge') delete it.spill;
           else if (a.mark === 'Source') delete it.source;
           else if (a.mark === 'Dry Patch' && it.spill) it.spill = { line: it.spill.line };
+          else if (a.mark === 'Steps' && it.pool) it.pool = { ...it.pool, steps: it.pool.steps?.slice(0, -1) };
+          else if (a.mark === 'Slope' && it.pool) {
+            it.floorY = it.scannedLevel - poolDepths(it)[0];
+            it.pool = { ...it.pool };
+            delete it.pool.slope;
+          }
           changeBody(it);
         }
       },
       setWater: {
-        about: 'Level, flow and clarity of the marked water, and whether the water in the splat stays',
+        about: 'Kind, level, flow and clarity of the marked water, how deep a pool is, and whether the water in the splat stays',
         schema: {
           type: 'object',
           properties: {
+            kind: { type: 'string', enum: ['lake', 'pool'] },
             level: { type: 'number' },
+            depth: { type: 'number', minimum: 0 },
+            deepEnd: { type: 'number', minimum: 0 },
             flow: { type: 'number', minimum: 0, maximum: 1 },
             clarity: { type: 'number', minimum: 0, maximum: 1 },
             scanned: { type: 'string', enum: ['keep', 'remove'] }
           }
         },
         run: (a) => {
-          const it = needBody();
+          let it = needBody();
+          if (a.kind === 'pool' && !it.pool) it = asPool(it);
+          if (a.kind === 'lake' && it.pool) it = asLake(it, need().shape.long);
+          if ('depth' in a || 'deepEnd' in a) {
+            const [from, to] = poolDepths(needPool());
+            it = withDepths(it, [finite(a.depth ?? from, 'depth', 1e-6), finite(a.deepEnd ?? to, 'deep end', 1e-6)]);
+          }
           changeBody({
             ...it,
             level: finite(a.level ?? it.level, 'level', it.floorY),
@@ -600,6 +666,9 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
       case 'Keep':
       case 'Remove':
         return run('setWater', { scanned: name.toLowerCase() });
+      case 'Lake':
+      case 'Pool':
+        return run('setWater', { kind: name.toLowerCase() });
       case 'Undo':
       case 'Redo':
         return run(name.toLowerCase());
@@ -621,9 +690,13 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
       draft = { ...need().solids.current, metersPerUnit: next / need().shape.long };
       return refresh();
     }
-    const change = { [key === 'edit-level' ? 'level' : key]: value };
-    if (done) run('setWater', change);
-    else tryBody({ ...needBody(), ...change });
+    const name = { 'edit-level': 'level', 'deep-end': 'deepEnd' }[key] ?? key;
+    if (done) return run('setWater', { [name]: value });
+    const it = needBody();
+    const [from, to] = poolDepths(it);
+    if (key === 'depth') tryBody(withDepths(it, [value, to]));
+    else if (key === 'deep-end') tryBody(withDepths(it, [from, value]));
+    else tryBody({ ...it, [name]: value });
   }
 
   const onKey = (e: KeyboardEvent) => {
