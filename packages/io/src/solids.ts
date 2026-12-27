@@ -1,4 +1,4 @@
-import type { ColliderDocumentV1, ColliderEntryV1, Quat4, WaterBodyV1 } from '@splat-tools/contracts';
+import { isQuat4, type ColliderDocumentV1, type ColliderEntryV1, type Quat4, type WaterBodyV1 } from '@splat-tools/contracts';
 import { History } from './history';
 import { turnBoth, turnPoint } from './level';
 
@@ -25,7 +25,9 @@ export const LENGTH = { min: 1, max: 2000 } as const;
 export const SHAPES = ['box', 'sphere', 'cylinder', 'capsule'] as const;
 export type ShapeKind = (typeof SHAPES)[number];
 
-const isShape = (e: ColliderEntryV1) => (SHAPES as readonly string[]).includes(e.kind);
+/** What `buildColliderDocumentFromSplat` calls the two parts of a shell. Splats Viewer knows them by these names too. */
+const SHELL = ['ground', 'splat-hull'];
+const isShell = ({ id, kind }: ColliderEntryV1) => SHELL.includes(id) && !(SHAPES as readonly string[]).includes(kind);
 
 /**
  * The file for a splat: the shell read from it, and what was added by hand.
@@ -43,14 +45,30 @@ export function toDocument(shell: ColliderDocumentV1, state: SolidState, turn: Q
   };
 }
 
+/**
+ * The same file, for a splat that was saved straight as `file`. That one already lies the way it is shown,
+ * so the turn and the name of the splat from before are only kept as a note, for when the two are opened together.
+ */
+export function besideStraight({ scene, _shell, ...rest }: ColliderDocumentV1, file: string): ColliderDocumentV1 {
+  const { rotation: turn, file: from, ...straight } = scene ?? {};
+  return { ...rest, scene: { ...straight, file }, _shell: { ...(_shell as object), turn, from } };
+}
+
+/** How the splat was turned when the file was made, or null when it was not. */
+export function turnIn({ scene, _shell }: ColliderDocumentV1): Quat4 | null {
+  const turn = scene?.rotation ?? (_shell as { turn?: unknown } | undefined)?.turn;
+  return isQuat4(turn) && Math.abs(Math.hypot(...turn) - 1) < 1e-3 ? turn : null;
+}
+
 /** Picks up where a saved file left off. The shell is not read back, but built again. */
 export function fromDocument(document: ColliderDocumentV1, usual: ShellSettings): SolidState {
+  const { colliders } = document;
   const saved = (document._shell ?? {}) as Partial<ShellSettings>;
   const within = (v: unknown, { min, max }: { min: number; max: number }, other: number) =>
     typeof v === 'number' && v >= min && v <= max ? v : other;
   return {
     settings: { detail: within(saved.detail, DETAIL, usual.detail), fill: within(saved.fill, FILL, usual.fill) },
-    entries: document.colliders.filter(isShape),
+    entries: colliders.filter((e) => !isShell(e)).map((e) => (SHELL.includes(e.id) ? { ...e, id: freeId(e.kind, colliders).id } : e)),
     water: document.water ?? [],
     metersPerUnit: document.scene?.metersPerUnit ?? 1
   };
