@@ -118,6 +118,14 @@ Below 760 px the view stacks above the rail and the HUD becomes one swipeable ro
 | Static (`splat/WebGPUSplatMesh.ts`) | Stage, Water, `/flight` | One float texture written once per scene (`splatDataTexture.ts`), three texels per splat | CPU counting sort in a Web Worker (`SplatDepthSorter.ts`); a re-sort uploads one `uint32` per splat |
 | Deforming (`runtime/gpuSplatPipeline.ts`) | Cloth, Squish | GPU buffers a simulation writes every frame | GPU bitonic sort and gather, every frame |
 
+Squish (`modes/tet`) puts a coarse cage of tetrahedra around an object, simulates the cage, and moves each splat with the cell it sits in. `liftObject.ts` gets the object out of a scan first:
+
+1. Find the bulk of the scan, so a sky far outside doesn't count.
+2. Find the ground, turn the scan upright, and drop everything at or under the ground. The ground may be bumpy.
+3. Keep the biggest connected thing near the middle, without strays and blur.
+
+A file without ground, such as an object that is already cut out, stays as it is. "Object Only" turns all this off. Scans are blended in screen colors, the way they are trained, with no tone mapping, so everything around them is painted in screen colors too (`studio.ts`). The bear in `apps/hub/public/demos/teddy-bear.splat` is a computer model with about 450,000 strands of fur, photographed from 230 sides and trained like any other scan.
+
 The static pipeline also runs on the WebGL2 fallback. Its draw order follows the camera a frame or two behind, because the worker answers asynchronously. The first sort of a scene, forced sorts, and browsers without workers sort on the main thread.
 
 **Antialiasing.** The WebGPU renderer uses 4x MSAA only when it draws below 1.5 device pixels per CSS pixel on a desktop GPU (`runtime/antialias.ts`). On denser displays it is off: multisampling every overlapping splat roughly halved the frame rate, and splats have no hard edges to smooth. Mesh edges and one-pixel lines (poles, grids, collider wireframes) are slightly stepped without it. `?aa=1` and `?aa=0` force it on or off, and `getPerf` reports the choice as `msaaSamples`. The WebGL2 fallback never antialiases.

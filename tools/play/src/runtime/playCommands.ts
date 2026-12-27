@@ -41,7 +41,7 @@ export interface PlayCommandContext {
  * - Unified mode switching (`setMode`), pause (`setPaused`), state (`getState`), telemetry (`readTelemetry`)
  * - Track 3 Stage commands (100% backward-compatible with MON-17 / MON-21)
  * - Track 1 Cloth commands (`setClothPreset`, `setClothMaterial`, `setClothTool`, `setClothParams`, `triggerClothGust`, `toggleClothPins`, `tearCloth`, `resetCloth`)
- * - Track 2 Tet / Squish commands (`setTetObject`, `setTetMaterial`, `setTetParams`, `dropTet`, `bounceTet`, `tossTet`)
+ * - Track 2 Tet / Squish commands (`setTetObject`, `setTetScan`, `setTetMaterial`, `setTetParams`, `dropTet`, `bounceTet`, `tossTet`)
  */
 export function createPlayCommandRegistry(ctx: PlayCommandContext): ToolCommandRegistry {
   const dispatchModeCommand = async (
@@ -438,15 +438,25 @@ export function createPlayCommandRegistry(ctx: PlayCommandContext): ToolCommandR
     {
       name: 'setTetObject',
       title: 'Set Squish Object',
-      description: 'Spawn a procedural volumetric 3DGS soft body ("gummy-bear", "jelly-torus", "marbled-orb", "layered-cube").',
+      description: 'Show a soft object: a scan ("teddy-bear", "sr-22") or a drawn shape ("gummy-bear", "jelly-torus", "marbled-orb", "layered-cube").',
       inputSchema: {
         type: 'object',
         properties: {
-          object: { type: 'string', enum: ['gummy-bear', 'jelly-torus', 'marbled-orb', 'layered-cube'] }
+          object: { type: 'string', enum: ['teddy-bear', 'sr-22', 'gummy-bear', 'jelly-torus', 'marbled-orb', 'layered-cube'] }
         },
         required: ['object']
       },
       run: (args) => dispatchModeCommand('tet', 'setTetObject', args)
+    },
+    {
+      name: 'setTetScan',
+      title: 'Set Squish Scan',
+      description: 'For a file opened in Squish: keep only its main object (no ground, no sky) or everything, and turn it the other way up.',
+      inputSchema: {
+        type: 'object',
+        properties: { objectOnly: { type: 'boolean' }, flipped: { type: 'boolean' } }
+      },
+      run: (args) => dispatchModeCommand('tet', 'setTetScan', args)
     },
     {
       name: 'setTetMaterial',
@@ -470,7 +480,7 @@ export function createPlayCommandRegistry(ctx: PlayCommandContext): ToolCommandR
           showCage: { type: 'boolean' },
           strainHeatmapMix: { type: 'number', minimum: 0, maximum: 1 },
           splatScale: { type: 'number', minimum: 0.25, maximum: 2.5 },
-          cageResolution: { type: 'integer', minimum: 3, maximum: 8 }
+          cageResolution: { type: 'integer', minimum: 3, maximum: 14 }
         }
       },
       run: (args) => dispatchModeCommand('tet', 'setTetParams', args)
