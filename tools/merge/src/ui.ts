@@ -720,6 +720,7 @@ export function mountMerge(container: HTMLElement, host: ToolHost): Page {
 
   return {
     canvas: () => primaryCanvas,
+    recording: (on) => primaryViewer?.setFilming?.(on),
     changed() {
       if (!merged && host.splat) void load('target', host.splat);
       return true;
