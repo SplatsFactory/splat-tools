@@ -675,6 +675,12 @@ function lerpRgb(
   ];
 }
 
+/** Trees and dark ground stand in front of many horizons. A sky in their color would be green or brown. */
+function couldBeSky(r: number, g: number, b: number): boolean {
+  const bright = 0.2126 * r + 0.7152 * g + 0.0722 * b >= 0.4;
+  return bright && g <= Math.max(r, b) + 0.02;
+}
+
 function styleAtmosphereColors(
   rawBins: Array<[number, number, number]>,
   config: FixSkyConfigV1
@@ -1250,9 +1256,14 @@ export async function analyzeFixSky(
           const dc1 = view.getFloat32(row + offsets.dc1, true);
           const dc2 = view.getFloat32(row + offsets.dc2, true);
           if (Number.isFinite(dc0) && Number.isFinite(dc1) && Number.isFinite(dc2)) {
-            binR[hBin].push(clamp01(0.5 + SH_C0 * dc0));
-            binG[hBin].push(clamp01(0.5 + SH_C0 * dc1));
-            binB[hBin].push(clamp01(0.5 + SH_C0 * dc2));
+            const r = clamp01(0.5 + SH_C0 * dc0);
+            const g = clamp01(0.5 + SH_C0 * dc1);
+            const b = clamp01(0.5 + SH_C0 * dc2);
+            if (couldBeSky(r, g, b)) {
+              binR[hBin].push(r);
+              binG[hBin].push(g);
+              binB[hBin].push(b);
+            }
           }
         }
       }

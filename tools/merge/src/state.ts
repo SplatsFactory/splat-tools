@@ -51,7 +51,8 @@ export function judge({ spots, tuned }: MergeStep): Judged {
 /** What to do next, in one line. */
 export function advice({ second, tuned, made }: MergeStep, { trouble, odd, grades }: Judged): string {
   if (!second) return made ? 'Merged. Undo takes it apart' : '';
-  if (tuned) return 'Fits well';
+  // Fine-Tune fits the splats themselves, so one wrong spot no longer matters.
+  if (tuned) return odd ? `Fits well without spot ${odd}` : 'Fits well';
   if (trouble === 'line') return 'The spots are in one line. Click one beside it';
   if (trouble === 'mismatch') return grades.size > 3 ? 'The spots don’t match. Check each one' : 'One spot doesn’t match. Move it, or click a fourth';
   if (trouble) return 'Click the same spot in both';

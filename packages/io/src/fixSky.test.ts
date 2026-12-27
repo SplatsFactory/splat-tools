@@ -470,6 +470,22 @@ describe('@splat-tools/io — Fix Sky schemas, byte-exact retention, pruning saf
     expect(0.5 + SH_C0 * dc0).toBeCloseTo(sample.rgb[0], 6);
   });
 
+  it('leaves trees and dark ground out of the color of the sky', async () => {
+    const around = (rgb: [number, number, number], count: number, y: number): SyntheticSplatPoint[] =>
+      Array.from({ length: count }, (_, i) => {
+        const a = (i / count) * Math.PI * 2;
+        return { position: [Math.cos(a) * 9, y, Math.sin(a) * 9], rgb, opacity: 0.95, scale: [-2, -2, -2], rot: [1, 0, 0, 0], shRest: [] };
+      });
+    const sky = async (points: SyntheticSplatPoint[]) =>
+      (await analyzeFixSky(byteSourceFromUint8Array(buildBinaryPly(points, 0)), { style: 'horizon-match', pruneSkyFloaters: false, upVector: [0, -1, 0] })).analysis;
+    const trees = around([0.4, 0.58, 0.3], 360, -1);
+    const hills = around([0.62, 0.72, 0.84], 90, -1.5);
+    const forest = await sky(trees);
+    expect(forest.usedFallbackHorizonColor).toBe(true);
+    const [r, g, b] = (await sky([...trees, ...hills])).meanHorizonRgb;
+    expect([r, g, b].map((v) => Number(v.toFixed(2)))).toEqual([0.62, 0.72, 0.84]);
+  });
+
   it('[P0] fails loudly when passing a stale 170-vertex SH0 analysis context to a 340-vertex SH3 file or mismatched config', async () => {
     const sh0Ply = buildFixturePly(0); // 170 vertices SH0
     const sh0Header = parsePlyHeaderFromBytes(sh0Ply);

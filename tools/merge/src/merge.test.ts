@@ -65,6 +65,12 @@ describe('Merge', () => {
     const wrong = [...good, { id: '5', target: [0, 0, 0] as Vec3, source: [2, 3, 1] as Vec3 }];
     const say = (spots: typeof good) => advice({ ...EMPTY, second, spots }, judge({ ...EMPTY, second, spots }));
     expect(say(wrong)).toBe('Spot 5 doesn’t match. Move it or remove it');
+    const fineTuned = (spots: typeof good) => {
+      const step = { ...EMPTY, second, spots, tuned: judge({ ...EMPTY, second, spots: good }).transform };
+      return advice(step, judge(step));
+    };
+    expect(fineTuned(wrong)).toBe('Fits well without spot 5');
+    expect(fineTuned(good)).toBe('Fits well');
     expect(judge({ ...EMPTY, second, spots: wrong }).transform).toEqual(judge({ ...EMPTY, second, spots: good }).transform);
     expect(say([good[0], good[1], { ...good[2], source: good[3].source }])).toBe('One spot doesn’t match. Move it, or click a fourth');
     const line = [0, 1, 2].map((v, i) => ({ id: String(i + 1), target: [v, 0, 0.01 * i * i] as Vec3, source: [v, 1, 0] as Vec3 }));
