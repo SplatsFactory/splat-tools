@@ -7,6 +7,10 @@ import type { SplatView } from '../../play/src/splat/SplatView';
 
 /** From under the water there is nothing to see. */
 const LOWEST_LOOK = Math.PI * 0.47;
+/** Degrees of the scene from top to bottom. */
+const FOV = 45;
+/** A view narrower than this for its height shows more up and down instead of less to the sides. */
+const NARROW = 0.8;
 
 /** Water that runs in the view of the page, and the hand in it. */
 export class Running extends SplatWater {
@@ -37,6 +41,14 @@ export class Running extends SplatWater {
       maxDistance: (setup.maxDistance ?? 14) / scale,
       maxPolarAngle: LOWEST_LOOK
     });
+    view.onStep = (_, width, height) => {
+      const { camera } = view;
+      const fov = 2 * T.MathUtils.radToDeg(Math.atan(Math.tan(T.MathUtils.degToRad(FOV / 2)) * Math.max(1, (NARROW * height) / width)));
+      if (Math.abs(camera.fov - fov) > 0.01) {
+        camera.fov = fov;
+        camera.updateProjectionMatrix();
+      }
+    };
     const { canvas } = view;
     canvas.addEventListener('pointerdown', this.onDown);
     canvas.addEventListener('pointermove', this.onMove);
@@ -135,6 +147,7 @@ export class Running extends SplatWater {
     canvas.removeEventListener('pointerup', this.onUp);
     canvas.removeEventListener('pointercancel', this.onUp);
     view.orbit.enabled = true;
+    view.onStep = null;
     super.stop();
   }
 }

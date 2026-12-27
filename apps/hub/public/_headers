@@ -1,5 +1,5 @@
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob: https://cloudflareinsights.com https://us.i.posthog.com https://us-assets.i.posthog.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob: https://cloudflareinsights.com https://us.i.posthog.com https://us-assets.i.posthog.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
   Referrer-Policy: no-referrer
@@ -9,3 +9,10 @@
 
 /index.html
   Cache-Control: public, max-age=0, must-revalidate
+
+# The Water page for the gallery (src/view). Only it can be shown in the gallery, only it reads from the gallery's
+# host, and it counts no visits: `no-transform` keeps Cloudflare from adding its counter.
+/view
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob: https://assets.monroes.space/splat-assets/; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors https://monroes.space https://www.monroes.space
+  Cache-Control: public, max-age=0, must-revalidate, no-transform

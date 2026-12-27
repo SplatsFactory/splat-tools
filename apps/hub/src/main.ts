@@ -64,8 +64,7 @@ const EXAMPLES: Hub['examples'] = [
   ['sr22', 'Cirrus SR-22'],
   ['bear', 'Teddy Bear'],
   ['atelier', 'Atelier Room'],
-  // Its water is still being worked on, and its files are not hosted: local builds only.
-  ...(import.meta.env.DEV ? [['spring', 'Cedar Mountain Spring'] as const] : [])
+  ['spring', 'Cedar Mountain Spring']
 ];
 
 /** The example a page shows until someone picks a splat. Merge starts empty. */

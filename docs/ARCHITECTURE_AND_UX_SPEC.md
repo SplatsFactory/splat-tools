@@ -18,7 +18,7 @@
 ### Privacy & Analytics Baseline
 - **Local-only file processing.** Splat files stay in browser memory / `File` handles / OPFS; never uploaded to a server.
 - **Minimal cookie-free site analytics.** `tools.monroes.space` uses Cloudflare Web Analytics (edge-injected; do not add a duplicate client-side tracker) for aggregate page views only — never file names, file contents, URL secrets, or personal data.
-- **Minimally scoped CSP** (`script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com`; `connect-src 'self' blob: https://cloudflareinsights.com`; `img-src 'self' blob: data:`) permits only same-origin assets and the Cloudflare Web Analytics beacon.
+- **Minimally scoped CSP** (`script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com`; `connect-src 'self' blob: https://cloudflareinsights.com`; `img-src 'self' blob: data:`) permits only same-origin assets and the Cloudflare Web Analytics beacon. No site can frame a page, except `/view` ([A View for the Gallery](#a-view-for-the-gallery)).
 
 ---
 
@@ -127,6 +127,22 @@ Below 760 px the view stacks above the panel. Labels name the function only; pag
 
 **Hub commands.** `window.splatTools.hub` has `getState`, `openExample { id }`, `go { page }`, `straighten { degrees }`, `save { what, download }` and `setRecording { on }`.
 
+### A View for the Gallery
+
+`/view` is the Water page for a frame on [monroes.space](https://monroes.space): the splat, its water, and a row with Level, the balls and Stir. It has its own small entry (`apps/hub/view.html`, `src/view/`) and mounts the same `mountWater`, so whatever Water learns, the gallery gets. `view.css` hides what a visitor doesn't need and takes on the look of the gallery's controls.
+
+| Address | Opens |
+| --- | --- |
+| `/view?splat=dam` | An example with water of its own: `dam`, `spring`, `sr22` or `atelier` |
+| `/view?splat=<path>.ply&water=<path>.water.json` | A splat (`.ply`, packed or not, or `.splat`) and its saved water from `https://assets.monroes.space/splat-assets/` |
+| `…&eye=x,y,z&target=x,y,z` | Either one, seen from there |
+
+- **Names are checked strictly** (`address.ts`). A path is lowercase letters, digits and hyphens in at least one folder, and the page puts the host in front itself. So an address can't make it load anything else, and the CSP refuses other hosts as well.
+- A packed splat opens in its version without water. It is turned as `scene.rotation` in the water file says, or without one the way files usually open. So the two have to be files that belong together.
+- **It tells the page around it how it goes**, with `postMessage({ type: 'splat-tools:view', state })`: `loading` (with `share` from 0 to 1 when known), `ready` once the water is on screen, `failed` (`reason`: `webgpu` or `error`), `touched` at the first touch, and `escape` for that key. The gallery shows the frame only after `ready`.
+- **It counts nothing.** The gallery has counted the visit. PostHog isn't in this entry, and `no-transform` keeps Cloudflare from adding its beacon.
+- **Trying it with a local gallery:** `VIEW_IN=http://127.0.0.1:5253 npm run build` lets that address frame `/view` as well. The live site is always built without it.
+
 ### Splat Rendering & Timings
 
 Every page draws splats with three.js `WebGPURenderer` through two pipelines in `tools/play/src`.
@@ -160,12 +176,13 @@ The static pipeline also runs on the WebGL2 fallback. Its draw order follows the
 - **Lake Dam** (`shoreBed.ts`, `damScene.ts`): a lake with a traced shoreline whose bed ends in the dam's curved crest. What the simulation sends over the crest feeds the falls. The scene is 0.06 of life size, so gravity is too.
 - **Spring** (`springRun.ts`, `springScene.ts`): a thin film settles over height maps of the ledge, once for each of four tap openings when the scene loads. Where it runs over the lip decides where strands fall, how thick they are, and where they hit the stone below and the pool. A bank around the hollow holds the pool, because the splat's own ground leaks. Past the pool the ground soaks the water up.
 - `Spring.ts` and `springShading.ts` draw that water. The splats they add stand still and are only windows: each pixel works out the shape of the water it looks at, what it bends and what it mirrors, from how long ago that water left the pipe. Neighboring windows add up to exactly one layer, so none can be made out. `WaterShading.shallow` is for a pool this small: its shore follows the ground, not the grid, and the view into it draws only the splats around it.
-- The water that was scanned is taken out of both scene files, apart from a few thin dribbles at the spring. The files are not in the repo. The spring still needs work, so it only shows in a local build that has its files in `apps/hub/public/demos`.
+- The water that was scanned is taken out of both scene files, apart from a few thin dribbles at the spring. The spring's own height maps are in `cedar-spring.beds`.
 
 **The dam's file** is `apps/hub/public/demos/lake-summit-dam.ply`, part of the site like the other examples, so Cloudflare keeps it close to visitors. It used to load from the R2 bucket behind `assets.monroes.space`, where now and then a load took 10 seconds or more.
 
 - `scripts/pack-splat.mjs` makes it out of two `.splat` files, the dam with its water and without. Most splats are the same in both and are in it once, so every page shares one download. It is a compressed PLY of 16 bytes per splat, half of what `.splat` takes. Color and opacity stay exact, positions move by 0.0002 units (3 mm at the dam) as a rule.
 - The splats that cover the most of the picture come first, in steps that each double what is there. `packed.ts` reads the steps while they arrive, and `getPackedSplat` hands them on at most twice a second. Water and Sky show each part, and the water runs on through it. The other pages wait for all of it.
+- `cedar-spring.ply` is packed the same way, out of one `.splat` file given twice: 10.5 MB instead of 20.8. Its positions move by 0.14 mm as a rule and its height maps still fit.
 - A new version gets a new name. The host lets browsers keep a file for a year, and Splats Viewer knows the dam by what is in the old files.
 
 **Collision and water** are saved together or apart in one format (`packages/contracts/src/colliders.ts`, `water.ts`).
@@ -250,7 +267,8 @@ Using the same zero-maintenance static-assets model already proven in `splat-fli
   - Don't use `stale-while-revalidate` for scripts. Chrome never asks again for a script that was a 404, and Safari waits for the check (measured 2026-12-27).
   - `/index.html`: `Cache-Control: public, max-age=0, must-revalidate`
 - **Security & WASM Threading Headers (`apps/hub/public/_headers`):**
-  - `Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob: https://cloudflareinsights.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'`
+  - `Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob: https://cloudflareinsights.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`
+  - `/view` has a policy of its own: no analytics hosts, `connect-src` with `https://assets.monroes.space/splat-assets/`, and `frame-ancestors https://monroes.space https://www.monroes.space`, because the gallery answers at both. `_headers` goes by path alone, which is why the view is not a form of `/water?…`. Two rules for one address add up, so this one first takes the general policy off (`! Content-Security-Policy`).
   - `Cross-Origin-Opener-Policy: same-origin`
   - `Cross-Origin-Embedder-Policy: require-corp` *(enables `SharedArrayBuffer` for future multi-threaded WASM `.sog`/`.spz` codecs)*
   - `Referrer-Policy: no-referrer`

@@ -7,6 +7,8 @@ import type { GaussianSplatScene } from './types';
 
 /** Lake Summit Dam, with and without its water in one file (`packed.ts`). `scripts/pack-splat.mjs` makes it. */
 export const DAM = '/demos/lake-summit-dam.ply';
+/** Its water was taken out before it was packed, so both versions are the same. */
+const SPRING = '/demos/cedar-spring.ply';
 
 interface Example {
   /** Name in the demo folder. */
@@ -25,12 +27,16 @@ export const EXAMPLES: Record<ExampleId, Example> = {
   sr22: { file: 'sr-22.splat', metersPerUnit: 1, eye: [4.8, 3.9, 5.5], target: [0, 1.1, 0] },
   bear: { file: 'teddy-bear.splat', metersPerUnit: 1, eye: [2.6, 3.4, 8.2], target: [0, 1.9, 0.3] },
   atelier: { metersPerUnit: 1, eye: [-0.5, 1.95, 3.6], target: [0.1, 0.35, -0.2] },
-  spring: { file: 'cedar-spring.splat', metersPerUnit: 1, eye: [0.45, -1.2, 5.9], target: [0.02, -1.72, 0.7] }
+  spring: { packed: SPRING, metersPerUnit: 1, eye: [0.45, -1.2, 5.9], target: [0.02, -1.72, 0.7], heart: { middle: [-0.046, -0.722, 1.151], reach: 3.031 } }
 };
 
 export const isTurned = (splat: OpenSplat): boolean => !sameTurn(splat.turn, splat.usual);
 
 const flat = new WeakMap<OpenSplat, Promise<GaussianSplatScene>>();
+
+/** Says what is in a splat that was read somewhere else. */
+export const keepFlat = (splat: OpenSplat, scene: GaussianSplatScene): void => void flat.set(splat, Promise.resolve(scene));
+
 const turned = new WeakMap<OpenSplat, { turn: Quat4; scene: Promise<GaussianSplatScene> }>();
 
 async function readFlat({ file, id, name }: OpenSplat): Promise<GaussianSplatScene> {

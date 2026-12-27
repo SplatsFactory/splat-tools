@@ -17,6 +17,9 @@ interface Header {
   readonly steps: readonly (readonly [number, number, number])[];
 }
 
+/** Whether a file is one that `scripts/pack-splat.mjs` wrote. */
+export const isPacked = (bytes: Uint8Array): boolean => /^comment step both /m.test(new TextDecoder('latin1').decode(bytes.subarray(0, 4096)));
+
 function readHeader(bytes: Uint8Array): Header | null {
   const text = new TextDecoder('latin1').decode(bytes.subarray(0, 4096));
   const end = text.indexOf('end_header\n');
