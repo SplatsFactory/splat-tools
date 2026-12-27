@@ -5,6 +5,7 @@ import { WaterRun } from '../../play/src/modes/water/WaterRun';
 import type { BallKind } from '../../play/src/modes/water/WaterSim';
 import type { WaterSetup } from '../../play/src/modes/water/waterScenes';
 import type { SplatView } from '../../play/src/splat/SplatView';
+import type { GaussianSplatScene } from '../../play/src/splat/types';
 
 /** From under the water there is nothing to see. */
 const LOWEST_LOOK = Math.PI * 0.47;
@@ -52,6 +53,11 @@ export class Running {
     canvas.addEventListener('pointermove', this.onMove);
     canvas.addEventListener('pointerup', this.onUp);
     canvas.addEventListener('pointercancel', this.onUp);
+  }
+
+  /** Runs on in more of the same splat. */
+  grow(splat: GaussianSplatScene): void {
+    this.run.draw(splat);
   }
 
   /** Where the camera stands, in the splat's own size. */

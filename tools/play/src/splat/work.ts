@@ -14,7 +14,7 @@ import {
   type SolidState
 } from '@splat-tools/io';
 import type { ExampleId, Look, OpenSplat } from '@splat-tools/ui';
-import { EXAMPLES, loadSplat } from './openSplat';
+import { EXAMPLES, isTurned, loadSplat } from './openSplat';
 import type { GaussianSplatScene } from './types';
 
 /** The open splat as it is shown, measured. */
@@ -28,9 +28,9 @@ export interface Shown {
 
 const shapes = new WeakMap<GaussianSplatScene, ScanShape>();
 
-/** Loads and measures the open splat, and starts its solids if it has none. */
-export async function showOpen(splat: OpenSplat): Promise<Shown> {
-  const cloud = await loadSplat(splat);
+/** Loads and measures the open splat, and starts its solids if it has none. `onPart` gets what there is until then. */
+export async function showOpen(splat: OpenSplat, onPart?: (part: Pick<Shown, 'cloud' | 'shape'>) => void): Promise<Shown> {
+  const cloud = await loadSplat(splat, onPart && ((part) => onPart({ cloud: part, shape: scanShape(part) })));
   if (cloud.count === 0) throw new Error(`${splat.name} has no splats in it.`);
   let shape = shapes.get(cloud);
   if (!shape) shapes.set(cloud, (shape = scanShape(cloud)));
@@ -41,6 +41,11 @@ export async function showOpen(splat: OpenSplat): Promise<Shown> {
     metersPerUnit: EXAMPLES[splat.id as ExampleId]?.metersPerUnit ?? 1
   });
   return { splat, cloud, shape, solids: splat.work.solids };
+}
+
+/** Where most of a splat is, and how far it reaches from there. */
+export function heartOf({ splat, cloud }: Pick<Shown, 'splat' | 'cloud'>): ReturnType<typeof scanHeart> {
+  return (!isTurned(splat) && EXAMPLES[splat.id as ExampleId]?.heart) || scanHeart(cloud);
 }
 
 /** Where a splat looks good from. */
@@ -64,6 +69,8 @@ export interface Shell {
   readonly hull: ExtractedCollisionHull;
 }
 
+const exampleFile = (id: ExampleId) => (EXAMPLES[id].file ?? EXAMPLES[id].packed)?.split('/').pop();
+
 const shells = new WeakMap<GaussianSplatScene, Shell & { readonly settings: ShellSettings }>();
 
 /** The shell around a splat. Takes about a second, so the last one is kept. */
@@ -72,7 +79,7 @@ export function shellOf({ splat, cloud, shape }: Shown, settings: ShellSettings)
   if (!shell || shell.settings.detail !== settings.detail || shell.settings.fill !== settings.fill) {
     const made = buildColliderDocumentFromSplat(cloud, {
       ...shellOptions(shape, settings.detail, settings.fill),
-      sceneFile: splat.file?.name ?? EXAMPLES[splat.id as ExampleId].file?.split('/').pop() ?? 'atelier-room.splat',
+      sceneFile: splat.file?.name ?? exampleFile(splat.id as ExampleId) ?? 'atelier-room.splat',
       groundY: shape.floor ?? shape.min[1],
       groundExtent: Math.max(20, shape.long)
     });

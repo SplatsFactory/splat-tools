@@ -14,7 +14,6 @@ import {
   byteSourceFromBlob,
   findDroppedSplats,
   isOutdoors,
-  scanHeart,
   skyCloud,
   turnPoint,
   type FixSkyAnalysisContext
@@ -24,7 +23,7 @@ import { loadSplat, plyOf } from '../../play/src/splat/openSplat';
 import { computeSplatBounds, turnScene } from '../../play/src/splat/loaders';
 import { SplatView } from '../../play/src/splat/SplatView';
 import type { GaussianSplatScene } from '../../play/src/splat/types';
-import { homeLook, showOpen, type Shown } from '../../play/src/splat/work';
+import { heartOf, homeLook, showOpen, type Shown } from '../../play/src/splat/work';
 import { markSplats, withoutSplats } from './dropped';
 
 const STYLES: Readonly<Record<string, FixSkyStyle>> = { 'Clear Blue': 'clear-blue', 'Match Horizon': 'horizon-match', Overcast: 'soft-overcast' };
@@ -151,9 +150,9 @@ export function mountSky(root: HTMLElement, host: ToolHost): Page {
     return make();
   }
 
-  function lookFrom(spot: Spot): Look {
+  function lookFrom(spot: Spot, cloud = shown!.cloud): Look {
     if (spot === 'overview') return homeLook(shown!);
-    const { middle: [x, y, z], reach: r } = scanHeart(shown!.cloud);
+    const { middle: [x, y, z], reach: r } = heartOf({ splat, cloud });
     const at = (dx: number, dy: number, dz: number): Vec3 => [x + dx * r, y + dy * r, z + dz * r];
     return spot === 'sky' ? { eye: at(0, 0.15, 0.9), target: at(0, 0.75, -0.2) } : { eye: at(0.7, 0.3, 0.9), target: at(0, 0.2, 0) };
   }
@@ -233,12 +232,19 @@ export function mountSky(root: HTMLElement, host: ToolHost): Page {
   }
 
   async function load(): Promise<void> {
-    const [next] = await Promise.all([showOpen(splat), view.start()]);
+    const started = view.start();
+    let placed = false;
+    /** The camera is put in place once. After that it is the person's. */
+    const put = ({ cloud, shape }: Pick<Shown, 'cloud' | 'shape'>) => {
+      const { eye, target } = placed ? view.look() : (host.look ?? lookFrom('horizon', cloud));
+      view.show(cloud, isOutdoors(shape), true);
+      view.frameScan(shape, eye, target);
+      placed = true;
+    };
+    const [next] = await Promise.all([showOpen(splat, (part) => void started.then(() => gone || shown || put(part), () => {})), started]);
     if (gone) return;
     shown = next;
-    const { eye, target } = host.look ?? lookFrom('horizon');
-    view.show(next.cloud, isOutdoors(next.shape), true);
-    view.frameScan(next.shape, eye, target);
+    put(next);
     // Let the splat appear before the slow part.
     await new Promise((done) => setTimeout(done, 30));
     if (!gone) await make();
