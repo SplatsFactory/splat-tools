@@ -203,7 +203,7 @@ The static pipeline also runs on the WebGL2 fallback. Its draw order follows the
 - Water runs a small or very big splat at another size. The view, its camera and everything a page puts in `view.over` stay in the splat's own size: right before a frame the camera is copied into the bigger splat (`enlarge.ts`). So a path never has to know about it.
 - `hasWater` decides when Camera runs water: always for water that was marked or came with a file, for the dam and the spring, and for an example that the Water page floods once it ran there. Everything else loads no water code. A splat with no water of its own that was only flooded over its floor stays dry.
 - Level and sun are in `work.water`, and a marked body keeps its level itself. Coming back to a page, the water has settled already (`WaterRun.settle`): it runs ahead unseen, while the view still draws the splat. A path waits at its start until then, and so does a film.
-- Water counts as something in the way of a path, like the shell (`waterAt` in `collider-query.ts`). Lift Path Clear goes over it.
+- Water counts as something in the way of a path, like the shell (`waterAt` in `collider-query.ts`). Lift Path Clear goes over it. In a pool that was let down, the steps and the floor that stand out of the water count too.
 
 **Timings.** These pages collect frame, CPU, sort and GPU pass times (`runtime/framePerf.ts`).
 

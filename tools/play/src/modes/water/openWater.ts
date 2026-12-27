@@ -26,6 +26,12 @@ export async function openWater(splat: OpenSplat, which = splat.work.water?.whic
   return water && { ...water, setup: await underItsSky(splat, water.setup) };
 }
 
+/** What a camera meets first over a lake or a pool: the water, or the steps and the floor of a pool where they stand out of it. */
+export function topOfLake({ shore, basin }: NonNullable<WaterSetup['lake']>, level: number, x: number, z: number): number | null {
+  if (!insideOutline(shore, x, z)) return null;
+  return basin ? Math.max(level, basin.floor.heightAt(x, z)) : level;
+}
+
 /** A splat that was given a sky has water of that color. */
 export async function underItsSky(splat: OpenSplat, setup: WaterSetup): Promise<WaterSetup> {
   const sky = splat.file && skyColor(await loadFlat(splat));
@@ -122,7 +128,10 @@ export class SplatWater implements Guest {
   readonly levelAt = (x: number, z: number): number | null => {
     const { run, scale, setup } = this;
     const [wx, wz, level] = [x * scale, z * scale, run.stillLevel()];
-    if (setup.lake) return insideOutline(setup.lake.shore, wx, wz) ? level / scale : null;
+    if (setup.lake) {
+      const top = topOfLake(setup.lake, level, wx, wz);
+      return top === null ? null : top / scale;
+    }
     const { bed, size: [w, d] } = run.sim;
     const over = wx > bed.x0 && wz > bed.z0 && wx < bed.x0 + w && wz < bed.z0 + d;
     return over && run.floorFound && bedAt(bed, wx, wz) < level ? level / scale : null;
