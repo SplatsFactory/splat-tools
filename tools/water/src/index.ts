@@ -324,6 +324,7 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
       placed = true;
       begun = true;
       refresh();
+      host.onStart?.();
     };
     const chosen = await choose(begin);
     if (gone || mine !== turns) return;
@@ -634,7 +635,10 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
 
   const ready = view.start();
   refresh();
-  start(host.look).catch(fail);
+  start(host.look).catch((error) => {
+    fail(error);
+    host.onStart?.(error);
+  });
 
   return {
     canvas: () => frame.canvas,

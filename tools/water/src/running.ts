@@ -9,6 +9,10 @@ import type { GaussianSplatScene } from '../../play/src/splat/types';
 
 /** From under the water there is nothing to see. */
 const LOWEST_LOOK = Math.PI * 0.47;
+/** Degrees of the scene from top to bottom. */
+const FOV = 45;
+/** A view narrower than this for its height shows more up and down instead of less to the sides. */
+const NARROW = 0.8;
 
 const scaled = ({ eye, target }: Look, k: number): Look => ({ eye: eye.map((v) => v * k) as Vec3, target: target.map((v) => v * k) as Vec3 });
 
@@ -45,6 +49,12 @@ export class Running {
       maxPolarAngle: LOWEST_LOOK
     });
     view.onStep = (dt, width, height) => {
+      const { camera } = view;
+      const fov = 2 * T.MathUtils.radToDeg(Math.atan(Math.tan(T.MathUtils.degToRad(FOV / 2)) * Math.max(1, (NARROW * height) / width)));
+      if (Math.abs(camera.fov - fov) > 0.01) {
+        camera.fov = fov;
+        camera.updateProjectionMatrix();
+      }
       this.run.frame(dt, view.camera, width, height);
       onStep();
     };

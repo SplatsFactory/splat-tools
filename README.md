@@ -18,7 +18,9 @@ See [docs/ARCHITECTURE_AND_UX_SPEC.md](docs/ARCHITECTURE_AND_UX_SPEC.md) for the
 - `tools/flight`: **Camera** makes a camera path: drawn on a map, flown with keyboard and mouse, or through views you place one by one. Then it rides along it.
 - `tools/flight-cli`: Node CLI and local editors that check a drawn camera path and record it frame by frame to MP4/WebM. Not part of the website. See its [README](tools/flight-cli/README.md).
 
-`?scene=dam|sr22|bear|atelier` on any page opens an example. `?perf=1` shows frame and sort timings, and `?aa=1` forces antialiasing on a high-density display. The old addresses `/physics`, `/colliders`, `/flight`, `/inspect` and `/play?mode=…` lead to the new pages.
+`?scene=dam|sr22|bear|atelier|spring` on any page opens an example. `?perf=1` shows frame and sort timings, and `?aa=1` forces antialiasing on a high-density display. The old addresses `/physics`, `/colliders`, `/flight`, `/inspect` and `/play?mode=…` lead to the new pages.
+
+`/view?splat=dam` is the Water page without the bar and the panel. The gallery at monroes.space shows it in a frame, and no other site can. See [A View for the Gallery](docs/ARCHITECTURE_AND_UX_SPEC.md#a-view-for-the-gallery).
 
 ## Commands
 
@@ -33,4 +35,4 @@ npm run dev
 ## Privacy & Analytics
 
 - Splat files stay in browser memory and are never uploaded. Save what you want to keep before you close the page.
-- Aggregate page-view analytics on `tools.monroes.space` use edge-injected Cloudflare Web Analytics under a minimally scoped CSP; no file names, file contents, URL secrets, or personal data are collected.
+- Aggregate page-view analytics on `tools.monroes.space` use edge-injected Cloudflare Web Analytics under a minimally scoped CSP; no file names, file contents, URL secrets, or personal data are collected. `/view` counts nothing, because the gallery that shows it has counted the visit.
