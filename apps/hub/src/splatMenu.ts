@@ -1,5 +1,5 @@
 import { createCommandRegistry, validateColliderDocument, validateFlightDocument, type Bounds3, type Quat4, type Vec3 } from '@splat-tools/contracts';
-import { fromDocument, History, sameTurn, turnAbout, turnBoth, turnPath, turnPoint, turnSolids, DETAIL, FILL, type SolidState } from '@splat-tools/io';
+import { fromDocument, History, sameTurn, turnAbout, turnBoth, turnIn, turnPath, turnPoint, turnSolids, DETAIL, FILL, type SolidState } from '@splat-tools/io';
 import { button, errorText, slider, title, type ExampleId, type Look } from '@splat-tools/ui';
 import { splatFacts } from '../../../tools/play/src/splat/openSplat';
 import { shellOf, showOpen } from '../../../tools/play/src/splat/work';
@@ -116,10 +116,12 @@ export function mountSplatMenu(hub: Hub, opener: HTMLButtonElement, input: HTMLI
     if (path.ok) splat.work.path = path.value;
     else if (solids.ok) {
       const state = fromDocument(solids.value, { detail: DETAIL.usual, fill: FILL.usual });
-      const { rotation, bounds } = solids.value.scene ?? {};
-      // It may have been made before the splat was saved straight. Then the splat already lies right.
-      const straight = rotation && bounds && sameBox(shellOf(await showOpen(splat), state.settings).hull.bounds, bounds);
-      const turn = straight ? splat.turn : (rotation ?? splat.usual);
+      const made = turnIn(solids.value);
+      const bounds = solids.value.scene?.bounds;
+      // The splat may be the one that was saved straight. Then it already lies right.
+      const { from } = (solids.value._shell ?? {}) as { from?: unknown };
+      const straight = made && bounds && splat.file?.name !== from && sameBox(shellOf(await showOpen(splat), state.settings).hull.bounds, bounds);
+      const turn = straight ? splat.turn : (made ?? splat.usual);
       // A file with collision only says nothing about the water, so that stays.
       const water = state.water.length || !sameTurn(turn, splat.turn) ? state.water : (splat.work.solids?.current.water ?? []);
       splat.turn = turn;

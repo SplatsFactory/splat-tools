@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { validateColliderDocument, type ColliderDocumentV1, type Quat4 } from '@splat-tools/contracts';
+import { validateColliderDocument, type ColliderDocumentV1, type ColliderEntryV1, type Quat4 } from '@splat-tools/contracts';
 import { History } from './history';
 import { turnAbout } from './level';
-import { freeId, fromDocument, lengthText, toDocument, turnEntry, turnSolids, type SolidState } from './solids';
+import { besideStraight, freeId, fromDocument, lengthText, toDocument, turnEntry, turnIn, turnSolids, type SolidState } from './solids';
 
 const usual: Quat4 = [1, 0, 0, 0];
 const settings = { detail: 120, fill: 0.01 };
@@ -27,6 +27,33 @@ describe('the collision file', () => {
   it('names a turn only when the splat was straightened', () => {
     expect(toDocument(shell, state, [...usual], usual).scene).not.toHaveProperty('rotation');
     expect(fromDocument(shell, settings)).toMatchObject({ settings, entries: [], water: [] });
+  });
+
+  it('keeps planes and meshes that came with a file, and not the shell itself', () => {
+    const mesh = { positions: [0, 0, 0, 1, 0, 0, 0, 0, 1], indices: [0, 2, 1] };
+    const hull = { id: 'splat-hull', label: 'Hull', kind: 'trimesh', position: [0, 0, 0], dimensions: [1, 1, 1], mesh } satisfies ColliderEntryV1;
+    const own = [
+      { id: 'yard', label: 'Yard', kind: 'plane', position: [0, 1, 0], dimensions: [4, 0, 4] },
+      { ...hull, id: 'stairs', label: 'Stairs' }
+    ] satisfies ColliderEntryV1[];
+    const full = { ...shell, colliders: [...shell.colliders, hull] };
+    const read = fromDocument({ ...full, colliders: [...full.colliders, ...own] }, settings);
+    expect(read.entries).toEqual(own);
+    expect(validateColliderDocument(toDocument(full, read, turn, usual)).errors).toEqual([]);
+    // A box called like a part of the shell gets a name of its own.
+    const box = { ...state.entries[0], id: 'ground' };
+    expect(fromDocument({ ...shell, colliders: [box] }, settings).entries).toEqual([{ ...box, id: 'box-1' }]);
+  });
+
+  it('fits the splat that was saved straight, and still knows the turn', () => {
+    const before = toDocument(shell, state, turn, usual);
+    const file = JSON.parse(JSON.stringify(besideStraight(before, 'yard-straight.ply')));
+    const read = validateColliderDocument(file);
+    expect(read.errors).toEqual([]);
+    expect(file.scene).toEqual({ file: 'yard-straight.ply', metersPerUnit: 2.5 });
+    expect(file._shell).toEqual({ ...state.settings, turn, from: 'yard.ply' });
+    expect(read.ok && fromDocument(read.value, settings)).toEqual(state);
+    expect([before, file, shell, { ...shell, _shell: { turn: [1, 2, 3, 4] } }].map(turnIn)).toEqual([turn, turn, null, null]);
   });
 
   it('keeps settings within reach of the sliders', () => {

@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import type { ColliderEntryV1 as Entry, Vec3 } from '@splat-tools/contracts';
+import { decodeTrimeshBuffers, type ColliderEntryV1 as Entry, type Vec3 } from '@splat-tools/contracts';
 import type { ExtractedCollisionHull } from '@splat-tools/io';
 import type { SplatView } from '../../play/src/splat/SplatView';
 
@@ -19,7 +19,7 @@ export interface SolidView {
   readonly corners: readonly Vec3[] | null;
 }
 
-function geometry({ kind, dimensions: [x, y, z] }: Entry): T.BufferGeometry {
+function geometry({ kind, dimensions: [x, y, z], mesh }: Entry): T.BufferGeometry {
   switch (kind) {
     case 'sphere':
       return new T.SphereGeometry(x);
@@ -27,6 +27,15 @@ function geometry({ kind, dimensions: [x, y, z] }: Entry): T.BufferGeometry {
       return new T.CylinderGeometry(x, x, 2 * y, 32);
     case 'capsule':
       return new T.CapsuleGeometry(x, 2 * y, 8, 24).rotateZ(Math.PI / 2);
+    case 'plane':
+      // With no height at all its light would be upside down.
+      return new T.BoxGeometry(x, x * 1e-4, z);
+    case 'trimesh': {
+      const { positions, indices } = (mesh && decodeTrimeshBuffers(mesh)) ?? { positions: new Float32Array(), indices: new Uint32Array() };
+      const form = new T.BufferGeometry().setAttribute('position', new T.BufferAttribute(positions, 3)).setIndex(new T.BufferAttribute(indices, 1));
+      form.scale(x, y, z).computeVertexNormals();
+      return form;
+    }
     default:
       return new T.BoxGeometry(2 * x, 2 * y, 2 * z);
   }

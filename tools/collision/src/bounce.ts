@@ -1,4 +1,5 @@
-import { queryColliderSignedDistance, type ColliderEntryV1, type Vec3 } from '@splat-tools/contracts';
+import { decodeTrimeshBuffers, queryColliderSignedDistance, resolveColliderQuaternion, type ColliderEntryV1, type Vec3 } from '@splat-tools/contracts';
+import { turnPoint } from '@splat-tools/io';
 
 /** A ball that was dropped. Changed in place on every step. */
 export interface Ball {
@@ -12,6 +13,38 @@ export interface Ball {
 const BOUNCE = 0.58;
 const SLIDE = 0.985;
 const REST_SECONDS = 0.6;
+/** A mesh from a file can reach much further than the splat does. */
+const MOST_CELLS = 2_000_000;
+
+/** The shell and the meshes that came with a file, as one list of triangles. */
+function joined(positions: Float32Array, indices: Uint32Array, meshes: readonly ColliderEntryV1[]): [Float32Array, Uint32Array] {
+  const [points, corners] = [[positions], [indices]];
+  let count = positions.length / 3;
+  for (const e of meshes) {
+    const form = e.mesh && decodeTrimeshBuffers(e.mesh);
+    if (!form) continue;
+    const turn = resolveColliderQuaternion(e);
+    const placed = new Float32Array(form.positions.length);
+    for (let i = 0; i < placed.length; i += 3) {
+      const at = turnPoint(turn, e.dimensions.map((size, k) => size * form.positions[i + k]) as Vec3);
+      placed.set(at.map((v, k) => v + e.position[k]), i);
+    }
+    const from = count;
+    points.push(placed);
+    corners.push(form.indices.map((n) => n + from));
+    count += placed.length / 3;
+  }
+  if (points.length === 1) return [positions, indices];
+  const all: [Float32Array, Uint32Array] = [new Float32Array(count * 3), new Uint32Array(corners.reduce((sum, c) => sum + c.length, 0))];
+  let [p, c] = [0, 0];
+  points.forEach((part, k) => {
+    all[0].set(part, p);
+    all[1].set(corners[k], c);
+    p += part.length;
+    c += corners[k].length;
+  });
+  return all;
+}
 
 /** Triangles sorted into a grid, so a ball only looks at the ones around it. */
 export class Ground {
@@ -21,14 +54,21 @@ export class Ground {
   private readonly sorted: Uint32Array;
   /** Below this a ball is gone. */
   readonly bottom: number;
+  private readonly positions: Float32Array;
+  private readonly indices: Uint32Array;
+  private readonly shapes: readonly ColliderEntryV1[];
+  private readonly cell: number;
 
   constructor(
-    private readonly positions: Float32Array,
-    private readonly indices: Uint32Array,
-    private readonly cell: number,
-    /** Shapes placed by hand. */
-    readonly shapes: readonly ColliderEntryV1[] = []
+    shell: Float32Array,
+    triangles: Uint32Array,
+    cell: number,
+    /** Shapes placed by hand, and what else came with a file. */
+    entries: readonly ColliderEntryV1[] = []
   ) {
+    const [positions, indices] = joined(shell, triangles, entries.filter((e) => e.kind === 'trimesh'));
+    const shapes = entries.filter((e) => e.kind !== 'trimesh');
+    [this.positions, this.indices, this.shapes] = [positions, indices, shapes];
     const high: Vec3 = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < positions.length; i++) {
       const k = i % 3;
@@ -36,8 +76,11 @@ export class Ground {
       if (positions[i] > high[k]) high[k] = positions[i];
     }
     if (!positions.length) this.low.fill(0);
-    else for (let k = 0; k < 3; k++) this.size[k] = Math.floor((high[k] - this.low[k]) / cell) + 1;
     this.bottom = Math.min(this.low[1], ...shapes.map((s) => s.position[1])) - cell * 20;
+    const cells = () => high.reduce((n, top, k) => n * (Math.floor((top - this.low[k]) / cell) + 1), 1);
+    while (positions.length && cells() > MOST_CELLS) cell *= 2;
+    this.cell = cell;
+    if (positions.length) for (let k = 0; k < 3; k++) this.size[k] = Math.floor((high[k] - this.low[k]) / cell) + 1;
     // Two passes: count what falls in each cell, then fill them in.
     this.first = new Uint32Array(this.size[0] * this.size[1] * this.size[2] + 1);
     for (let t = 0; t < indices.length; t += 3) this.each(t, (c) => this.first[c + 1]++);
