@@ -5,10 +5,10 @@ import type { GaussianSplatScene } from '../../splat/types';
 import type { WebGPUSplatOptions } from '../../splat/WebGPUSplatMesh';
 import { bedAt, buildBedMap, clearestSpot, hoseArea, levelFloorCover, volumeAtLevel, type BedMap } from './bedMap';
 import { Falls } from './Falls';
-import type { MovingWater } from './movingWater';
+import { splatsNear, type MovingWater } from './movingWater';
 import { buildShoreBed, type LakeShape } from './shoreBed';
 import { Spring } from './Spring';
-import { buildSpringBed, traceRun } from './springRun';
+import { buildSpringBed, runSpring } from './springRun';
 import { gravityFor, type WaterSetup } from './waterScenes';
 import { GRAVITY, WaterSim, smallestCell, type BallKind } from './WaterSim';
 import { WaterView, type WaterLook } from './WaterView';
@@ -24,13 +24,11 @@ const LEVEL_STEPS = 96;
 const POUR_SPEED = 0.32;
 /** Upright scans cover their floor 0.39 to 3.2 times, ones tilted 8° or more at most 0.15. */
 const MIN_FLOOR_COVER = 0.25;
-/** Ways water can take down a spring. */
-const SPRING_PATHS = 1_600;
 const SPRING_CELLS = 320;
 /** Seconds the drain stays open after the depth is lowered. */
 const DRAIN_SECONDS = 4;
 
-type SharedLook = Omit<WaterLook, 'sky' | 'shore' | 'moving'>;
+type SharedLook = Omit<WaterLook, 'sky' | 'shore' | 'moving' | 'nearby'>;
 
 const ROOM_LOOK: SharedLook = {
   absorb: [0.55, 0.13, 0.08],
@@ -40,7 +38,7 @@ const ROOM_LOOK: SharedLook = {
   gravity: GRAVITY,
   mirrorReach: 1.6
 };
-const SPRING_LOOK: SharedLook = { ...ROOM_LOOK, absorb: [1.5, 0.7, 0.9], tint: [0.03, 0.06, 0.05], mirrorReach: 1.2, mirrorSplats: 260_000, overlap: 0.2 };
+const SPRING_LOOK: SharedLook = { ...ROOM_LOOK, absorb: [0.9, 0.9, 1.7], tint: [0.034, 0.035, 0.021], mirrorReach: 1.2, mirrorSplats: 160_000, overlap: 0.2 };
 const LAKE_LOOK: Omit<SharedLook, 'gravity'> = {
   absorb: [9, 4, 5],
   tint: [0.012, 0.05, 0.04],
@@ -128,11 +126,11 @@ export class WaterRun {
     const { lake } = next;
     const source = next.spring;
     const gravity = gravityFor(next);
-    const paths = source ? traceRun(source.shape, source.beds, SPRING_PATHS) : [];
+    const water = source && runSpring(source.shape, source.beds);
     const bed = lake
       ? buildShoreBed(lake, lakeCells(lake, gravity))
-      : source
-        ? buildSpringBed(source.shape, source.beds, paths, SPRING_CELLS)
+      : source && water
+        ? buildSpringBed(source.shape, source.beds, water.strikes, SPRING_CELLS)
         : buildBedMap(next.scene, { cells: CELLS });
     const old = this.sim as WaterSim | undefined;
     const sim = (this.sim = new WaterSim(
@@ -147,7 +145,7 @@ export class WaterRun {
     ));
     const base: Omit<WaterLook, 'sky'> = lake ? { ...LAKE_LOOK, gravity, shore: lake.shore } : source ? SPRING_LOOK : ROOM_LOOK;
     sim.lightsBed = next.look?.clear ?? !lake;
-    this.spring = source ? new Spring(next.scene, paths) : null;
+    this.spring = water ? new Spring(next.scene, water) : null;
     this.table = levelTable(bed, 1.4);
     if (lake || source) {
       sim.hose = next.source ? [next.source[0], next.source[2], 0.18] : [...(next.dropAt ?? [0, 0]), 0.35];
@@ -160,7 +158,9 @@ export class WaterRun {
       this.floorFound = levelFloorCover(next.scene, bed) >= MIN_FLOOR_COVER;
     }
     this.pourArea = Math.max(0.01, hoseArea(bed, ...sim.hose));
-    this.look = { ...base, ...next.look, sky: next.sky };
+    const pool = source?.shape.pool;
+    const nearby = pool && splatsNear(next.scene, [pool.region.minX, pool.region.minZ, pool.region.maxX, pool.region.maxZ], pool.level + 0.3);
+    this.look = { ...base, ...next.look, sky: next.sky, nearby };
     this.draw(next.scene);
     old?.dispose();
     renderer.toneMappingExposure = this.plainExposure * (next.exposure ?? 1);

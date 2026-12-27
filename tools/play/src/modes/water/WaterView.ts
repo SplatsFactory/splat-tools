@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MeshBasicNodeMaterial, type StorageInstancedBufferAttribute, type WebGPURenderer } from 'three/webgpu';
+import { MeshBasicNodeMaterial, type Node, type StorageInstancedBufferAttribute, type WebGPURenderer } from 'three/webgpu';
 import {
   Discard,
   Fn,
@@ -56,6 +56,8 @@ export interface WaterLook {
   readonly moving?: MovingWater;
   /** How close to the edge it runs over the scan still shows under the water. */
   readonly lipBand?: number;
+  /** For a small shallow pool: the splats around it, which are all the view into it needs to draw. */
+  readonly nearby?: GaussianSplatScene;
   /** Splats in the mirror image, from the front of the scene's list. A rippled lake needs few. */
   readonly mirrorSplats?: number;
 }
@@ -83,6 +85,8 @@ export class WaterView {
   readonly shading: WaterShading;
 
   private readonly mirrorSplats: WebGPUSplatMesh;
+  /** What the view into a small pool draws instead of the whole scene. */
+  private poolSplats: WebGPUSplatMesh | null = null;
   private readonly below: THREE.RenderTarget;
   private readonly mirror: THREE.RenderTarget;
   private readonly mirrorCamera = new THREE.PerspectiveCamera();
@@ -99,12 +103,13 @@ export class WaterView {
   private skirtOn = false;
   private readonly savedColor = new THREE.Color();
 
-  constructor(sceneData: GaussianSplatScene, sim: WaterSim, look: WaterLook, options: WebGPUSplatOptions = {}) {
+  constructor(sceneData: GaussianSplatScene, sim: WaterSim, look: WaterLook, private readonly options: WebGPUSplatOptions = {}) {
     this.shading = new WaterShading(sim.surfaceMap, sim.causticMap);
-    this.shading.splats.place = look.moving ? (splat) => look.moving!.place(splat) : undefined;
+    this.follow(look);
     this.splats = new WebGPUSplatMesh(sceneData, { ...options, shading: this.shading.splats });
     this.mirrorSplats = new WebGPUSplatMesh(firstSplats(sceneData, look.mirrorSplats), { ...options, shading: this.shading.splats });
     this.mirrorSplats.mesh.visible = false;
+    this.coverWith(look.moving);
 
     const target = () =>
       new THREE.RenderTarget(16, 16, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: true });
@@ -134,6 +139,32 @@ export class WaterView {
     this.stream.renderOrder = 24;
     this.group.add(this.surface, this.skirt, this.stream, this.splats.mesh, this.mirrorSplats.mesh);
     this.use(sim, look);
+    this.lookInto(look.nearby);
+  }
+
+  private follow({ moving, nearby }: WaterLook): void {
+    this.shading.splats.place = moving && ((splat) => moving.place(splat));
+    this.shading.shallow = nearby !== undefined;
+    this.shading.paint = moving?.paint && ((world, color) => moving.paint!(world, color));
+  }
+
+  /** Every scene gets its own material, so this comes after each one. */
+  private coverWith(moving: MovingWater | undefined): void {
+    if (!moving?.cover) return;
+    for (const { material } of [this.splats, this.mirrorSplats]) material.opacityNode = moving.cover(material.opacityNode as Node<'float'>);
+  }
+
+  private lookInto(nearby: GaussianSplatScene | undefined): void {
+    if (this.poolSplats) {
+      this.group.remove(this.poolSplats.mesh);
+      this.poolSplats.dispose();
+    }
+    this.poolSplats = null;
+    if (!nearby) return;
+    const { cull } = this.shading.splats;
+    this.poolSplats = new WebGPUSplatMesh(nearby, { ...this.options, shading: { cull, shade: (world, color) => this.shading.shade(world, color) } });
+    this.poolSplats.mesh.visible = false;
+    this.group.add(this.poolSplats.mesh);
   }
 
   /** Switches to a new simulation, e.g. after another scene loads. */
@@ -157,9 +188,11 @@ export class WaterView {
     }
     if (sceneData) {
       // Read when the material is built, so it has to be in place before the scene.
-      shading.splats.place = look.moving ? (splat) => look.moving!.place(splat) : undefined;
+      this.follow(look);
       this.splats.setScene(sceneData);
       this.mirrorSplats.setScene(firstSplats(sceneData, look.mirrorSplats));
+      this.coverWith(look.moving);
+      this.lookInto(look.nearby);
     }
     const [w, d] = sim.size;
     const { x0, z0 } = sim.bed;
@@ -316,7 +349,8 @@ export class WaterView {
     camera.matrixWorld.decompose(wide.position, wide.quaternion, wide.scale);
     wide.updateMatrixWorld(true);
     this.viewProjection.multiplyMatrices(wide.projectionMatrix, wide.matrixWorldInverse);
-    this.splats.update(wide, w, h);
+    const inside = this.poolSplats ?? this.splats;
+    inside.update(wide, w, h);
     this.aimMirror(camera);
     this.mirrorSplats.update(this.mirrorCamera, this.mirror.width, this.mirror.height);
 
@@ -332,6 +366,8 @@ export class WaterView {
     this.stream.visible = false;
 
     this.shading.pass.value = WATER_PASS.below;
+    this.splats.mesh.visible = false;
+    inside.mesh.visible = true;
     renderer.setRenderTarget(this.below);
     // Nothing shows through a murky lake, so its view into the water stays empty.
     if (this.clear) renderer.render(scene, wide);
@@ -340,7 +376,7 @@ export class WaterView {
     this.splats.update(camera, w, h);
 
     this.shading.pass.value = WATER_PASS.mirror;
-    this.splats.mesh.visible = false;
+    inside.mesh.visible = false;
     this.mirrorSplats.mesh.visible = true;
     renderer.setRenderTarget(this.mirror);
     renderer.render(scene, this.mirrorCamera);
@@ -382,6 +418,7 @@ export class WaterView {
   dispose(): void {
     this.splats.dispose();
     this.mirrorSplats.dispose();
+    this.poolSplats?.dispose();
     this.shading.dispose();
     this.below.dispose();
     this.mirror.dispose();

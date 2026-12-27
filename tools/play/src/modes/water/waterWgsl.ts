@@ -92,7 +92,7 @@ fn displace(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var b = 0u; b < P.grid.z; b++) { sum += sunkColumn(balls[b].pos, p, bed[c].x, seen[c].x); }
     let d = (p - P.touch.xy) / max(P.touch.z, 0.001);
     sum += P.touch.w * exp(-dot(d, d) * 2.0);
-    sum += drumming(id.xy, bed[c].w * P.open.z) * 0.35;
+    sum += drumming(id.xy, sqrt(max(0.0, bed[c].w * P.open.z))) * 0.32;
   }
   pushed[c] = mix(pushed[c], sum, 1.0 - exp(-P.level.w * 45.0));
 }
