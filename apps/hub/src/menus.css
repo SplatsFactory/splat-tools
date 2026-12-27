@@ -1,0 +1,101 @@
+/* The menus under the bar: the open splat, and Save. */
+.hub-pop {
+  position: fixed;
+  z-index: 40;
+  width: min(272px, calc(100vw - 16px));
+  max-height: calc(100dvh - var(--bar) - 16px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #0a0e17f2;
+  overflow: hidden auto;
+  animation: pop 0.14s ease-out;
+}
+.hub-pop[hidden] {
+  display: none;
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
+}
+.hub-pop section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--b);
+}
+.hub-pop .primary {
+  padding-block: 8px;
+  font-weight: 600;
+}
+.splat-menu .example {
+  justify-content: flex-start;
+  gap: 12px;
+  margin: 0 -6px;
+  padding: 5px 6px;
+  border-color: transparent;
+  border-radius: 9px;
+  background: none;
+  color: #bccde1;
+  font-size: 13px;
+}
+.splat-menu .example + .example {
+  margin-top: -4px;
+}
+.splat-menu .example img {
+  width: 44px;
+  height: 44px;
+  border-radius: 7px;
+  object-fit: cover;
+  background: #ffffff0f;
+}
+.splat-menu .example[aria-pressed='true'] {
+  background: #38bdf821;
+  color: #fff;
+}
+.splat-menu .example[aria-pressed='true']::after {
+  content: '';
+  width: 11px;
+  height: 5px;
+  margin: 0 8px 4px auto;
+  border: solid var(--ac);
+  border-width: 0 0 2px 2px;
+  rotate: -48deg;
+}
+.splat-menu dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  margin: 0;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: #a3b1c6;
+}
+.splat-menu dd {
+  margin: 0;
+  color: var(--tx);
+}
+.save-menu {
+  width: min(248px, calc(100vw - 16px));
+  gap: 4px;
+  padding: 6px;
+}
+.save-menu button {
+  justify-content: space-between;
+  padding: 9px 10px;
+  border-color: transparent;
+  background: none;
+  font-size: 13px;
+}
+.save-menu small {
+  color: var(--mu);
+  font-size: 11.5px;
+}
+.save-menu .ui-note {
+  padding: 4px 10px 6px;
+}

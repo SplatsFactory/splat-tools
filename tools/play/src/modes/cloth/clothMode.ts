@@ -4,12 +4,8 @@ import {
   createThreeBinding,
   type ThreeBinding
 } from 'nedo-web-sim/three';
-import {
-  createCancelledController,
-  type PlayModeController,
-  type PlayModeHost
-} from '../../runtime/modeTypes';
-import { parseSplatFile } from '../../splat/loaders';
+import { finite, point3 } from '@splat-tools/ui';
+import { createCancelledController, type PlayModeController, type PlayModeHost } from '../../runtime/modeTypes';
 import type {
   ClothInteractionTool,
   ClothMaterialId,
@@ -21,7 +17,7 @@ import type {
   ClothVec3
 } from './types';
 import { CLOTH_SCENE_PRESETS } from './presets';
-import { buildClothSplatBindings, fitSplatCloudToClothBounds } from './clothBinding';
+import { buildClothSplatBindings } from './clothBinding';
 import { generateProceduralClothSplats } from './proceduralCloth';
 import { ClothSplatBinder } from './ClothSplatBinder';
 import { ClothSplatRenderer } from './ClothSplatRenderer';
@@ -30,19 +26,26 @@ import { ClothSimulation } from './ClothSimulation';
 const KEY_LIGHT_DIR: ClothVec3 = [0.5145, 0.7483, 0.4209];
 const FILL_LIGHT_DIR: ClothVec3 = [-0.6396, 0.3198, -0.7];
 
-export async function createClothMode(host: PlayModeHost): Promise<PlayModeController> {
-  const { runtime, hudContainer } = host;
+export const HANGINGS = ['flag', 'curtain', 'drape'] as const satisfies readonly ClothScenePresetId[];
+export const WEAVES = ['silk', 'cotton', 'denim', 'canvas'] as const satisfies readonly ClothMaterialId[];
+export const HANDS = ['grab', 'tear'] as const satisfies readonly ClothInteractionTool[];
+/** Fastest wind, in meters a second. */
+const STORM = 14;
+
+/** A cloth of its own that hangs in a dark studio, to pull at and tear. */
+export async function createHangMode(host: PlayModeHost): Promise<PlayModeController> {
+  const { runtime } = host;
   const { scene, camera, orbit, renderer, device, canvas, weightsAsset } = runtime;
   if (!device) {
-    throw new Error('Cloth mode requires WebGPU compute.');
+    throw new Error('Hanging cloth needs WebGPU, which this browser does not have.');
   }
 
-  host.setStatus('Initializing Splat Cloth solver…');
+  host.say('Weaving…');
   const sim = new ClothSimulation(device, weightsAsset, runtime.gpuProfile);
   await sim.init();
   if (host.isCancelled()) {
     sim.dispose();
-    return createCancelledController('cloth', 'Cloth');
+    return createCancelledController('hang');
   }
 
   const binder = new ClothSplatBinder(device);
@@ -133,8 +136,6 @@ export async function createClothMode(host: PlayModeHost): Promise<PlayModeContr
   let currentPresetId: ClothScenePresetId = 'flag';
   let currentTool: ClothInteractionTool = 'grab';
   let activeMesh: ClothMeshData = CLOTH_SCENE_PRESETS.flag.buildMesh();
-  let customCloud: ClothSplatCloud | null = null;
-  let activeLabel = 'Woven Flag';
   let activeSplatCount = 0;
   let paused = false;
   let tearCount = 0;
@@ -155,48 +156,6 @@ export async function createClothMode(host: PlayModeHost): Promise<PlayModeContr
     showWireframe: false,
     obstacleEnabled: obstacle.enabled,
     material: CLOTH_SCENE_PRESETS.flag.defaultMaterial
-  };
-
-  hudContainer.innerHTML = `
-    <div class="ui-group glass play-group">
-      <button type="button" class="play-btn active" data-cloth-preset="flag">Flag</button>
-      <button type="button" class="play-btn" data-cloth-preset="curtain">Curtain</button>
-      <button type="button" class="play-btn" data-cloth-preset="drape">Drape</button>
-    </div>
-    <div class="ui-group glass play-group">
-      <button type="button" class="play-btn active" data-cloth-tool="grab">Grab</button>
-      <button type="button" class="play-btn" data-cloth-tool="tear">Tear</button>
-      <button type="button" class="play-btn" data-cloth-tool="orbit">Orbit</button>
-      <button type="button" class="play-btn" data-cloth-mat="silk">Silk</button>
-      <button type="button" class="play-btn active" data-cloth-mat="cotton">Cotton</button>
-      <button type="button" class="play-btn" data-cloth-mat="denim">Denim</button>
-      <button type="button" class="play-btn" data-cloth-mat="canvas">Canvas</button>
-    </div>
-    <div class="ui-group glass play-group">
-      <button type="button" class="play-btn primary" data-cloth-action="gust">Gust</button>
-      <button type="button" class="play-btn" data-cloth-action="pin">Unpin</button>
-      <button type="button" class="play-btn" data-cloth-action="obstacle">Orb</button>
-      <button type="button" class="play-btn" data-cloth-action="wire">Wire</button>
-      <button type="button" class="play-btn" data-cloth-action="pause">Pause</button>
-      <button type="button" class="play-btn" data-cloth-action="reset">Reset</button>
-      <label class="ui-inline play-label">Wind<input type="range" min="0" max="14" step="0.2" value="6" data-cloth-wind /></label>
-      <label class="ui-inline play-label">Relight<input type="range" min="0" max="1" step="0.05" value="0.85" data-cloth-relight /></label>
-      <label class="ui-inline play-label">Scale<input type="range" min="0.5" max="1.8" step="0.05" value="1" data-cloth-scale /></label>
-    </div>
-  `;
-
-  const windSlider = hudContainer.querySelector<HTMLInputElement>('[data-cloth-wind]')!;
-  const relightSlider = hudContainer.querySelector<HTMLInputElement>('[data-cloth-relight]')!;
-  const scaleSlider = hudContainer.querySelector<HTMLInputElement>('[data-cloth-scale]')!;
-  const pinBtn = hudContainer.querySelector<HTMLButtonElement>('[data-cloth-action="pin"]')!;
-  const orbBtn = hudContainer.querySelector<HTMLButtonElement>('[data-cloth-action="obstacle"]')!;
-  const wireBtn = hudContainer.querySelector<HTMLButtonElement>('[data-cloth-action="wire"]')!;
-  const pauseBtn = hudContainer.querySelector<HTMLButtonElement>('[data-cloth-action="pause"]')!;
-
-  const setActive = (selector: string, attr: string, val: string) => {
-    hudContainer.querySelectorAll<HTMLButtonElement>(selector).forEach((b) => {
-      b.classList.toggle('active', b.getAttribute(attr) === val);
-    });
   };
 
   const setGizmoSegment = (a: ClothVec3 | null, b: ClothVec3 | null, isTear = false) => {
@@ -260,34 +219,7 @@ export async function createClothMode(host: PlayModeHost): Promise<PlayModeContr
     orbMesh.scale.setScalar(obstacle.radius);
   };
 
-  const getStatusParts = (): string[] => [
-    'Cloth',
-    activeLabel,
-    `${(activeSplatCount / 1000).toFixed(1)}k splats`,
-    `${sim.triangleCount} tris`,
-    params.material,
-    `WebGPU ${sim.precision}`
-  ];
-
-  const refreshStatus = () => {
-    if (!disposed) host.setStatus(getStatusParts().join(' · '));
-  };
-
-  const syncHud = () => {
-    setActive('[data-cloth-preset]', 'data-cloth-preset', currentPresetId);
-    setActive('[data-cloth-tool]', 'data-cloth-tool', currentTool);
-    setActive('[data-cloth-mat]', 'data-cloth-mat', params.material);
-    windSlider.value = String(params.windSpeed);
-    relightSlider.value = String(params.relightStrength);
-    scaleSlider.value = String(params.splatScale);
-    pinBtn.textContent = sim.pinned ? 'Unpin' : 'Pin';
-    pinBtn.disabled = activeMesh.pinnedVertices.length === 0;
-    orbBtn.classList.toggle('active', params.obstacleEnabled);
-    wireBtn.classList.toggle('active', params.showWireframe);
-    pauseBtn.textContent = paused ? 'Resume' : 'Pause';
-    pauseBtn.classList.toggle('active', paused);
-    canvas.classList.toggle('picking', currentTool === 'tear');
-  };
+  const showHand = () => canvas.classList.toggle('picking', currentTool === 'tear');
 
   const bindAndUploadCloud = (cloud: ClothSplatCloud, mesh: ClothMeshData) => {
     if (splatRenderer) {
@@ -299,7 +231,6 @@ export async function createClothMode(host: PlayModeHost): Promise<PlayModeContr
     const bindings = buildClothSplatBindings(cloud, mesh);
     binder.uploadBindings(bindings, mesh.triangles);
     activeSplatCount = bindings.splatCount;
-    activeLabel = cloud.label ?? CLOTH_SCENE_PRESETS[currentPresetId].label;
 
     if (binder.outputBuffer) {
       splatRenderer = new ClothSplatRenderer(
@@ -311,10 +242,9 @@ export async function createClothMode(host: PlayModeHost): Promise<PlayModeContr
       scene.add(splatRenderer.mesh);
     }
     rebuildWireframe();
-    refreshStatus();
   };
 
-  const loadPreset = (presetId: ClothScenePresetId, keepCustomCloud = false) => {
+  const loadPreset = (presetId: ClothScenePresetId) => {
     currentPresetId = presetId;
     const cfg = CLOTH_SCENE_PRESETS[presetId];
     activeMesh = cfg.buildMesh();
@@ -343,39 +273,9 @@ export async function createClothMode(host: PlayModeHost): Promise<PlayModeContr
     sim.loadCloth(activeMesh, params.material, obstacle);
     syncFixtures();
 
-    if (keepCustomCloud && customCloud) {
-      const fitted = fitSplatCloudToClothBounds(customCloud, activeMesh, { maxSplats: 65_536 });
-      bindAndUploadCloud(fitted, activeMesh);
-    } else {
-      customCloud = null;
-      const cloud = generateProceduralClothSplats(activeMesh, presetId, {
-        targetCount: cfg.targetSplats
-      });
-      bindAndUploadCloud(cloud, activeMesh);
-    }
-    syncHud();
-  };
-
-  const loadSplatFile = async (file: File): Promise<void> => {
-    if (disposed) return;
-    host.setStatus(`Parsing ${file.name}…`);
-    const buf = await file.arrayBuffer();
-    if (disposed) return;
-    const parsed = parseSplatFile(buf, file.name, { normalize: false, flipY: false });
-    const cloud: ClothSplatCloud = {
-      count: parsed.count,
-      positions: parsed.positions,
-      scales: parsed.scales,
-      rotations: parsed.rotations,
-      colors: parsed.colors,
-      opacities: parsed.opacities,
-      label: file.name.replace(/\.(ply|splat)$/i, '')
-    };
-    customCloud = cloud;
-    const fitted = fitSplatCloudToClothBounds(cloud, activeMesh, { maxSplats: 65_536 });
-    sim.loadCloth(activeMesh, params.material, obstacle);
-    bindAndUploadCloud(fitted, activeMesh);
-    syncHud();
+    bindAndUploadCloud(generateProceduralClothSplats(activeMesh, presetId, { targetCount: cfg.targetSplats }), activeMesh);
+    paused = false;
+    host.changed();
   };
 
   const performTear = async (
@@ -391,7 +291,6 @@ export async function createClothMode(host: PlayModeHost): Promise<PlayModeContr
       binder.updateTriangles(res.triangles);
       binder.invalidateBindGroup();
       rebuildWireframe();
-      host.setStatus(`Torn seam (+${res.duplicatedVertices} split verts) · ${activeSplatCount.toLocaleString()} splats bound`);
     }
     return { didTear: res.didTear, duplicatedVertices: res.duplicatedVertices };
   };
@@ -418,7 +317,7 @@ export async function createClothMode(host: PlayModeHost): Promise<PlayModeContr
   };
 
   const onPointerDown = (e: PointerEvent) => {
-    if (disposed || e.button !== 0 || currentTool === 'orbit') return;
+    if (disposed || e.button !== 0) return;
     const ray = updateRay(e);
     const hit = sim.pickRay(ray);
     if (!hit) return;
@@ -497,93 +396,15 @@ export async function createClothMode(host: PlayModeHost): Promise<PlayModeContr
     void finishPointerAction(e);
   };
 
-  const setPaused = (next: boolean): boolean => {
-    paused = next;
-    syncHud();
-    return paused;
-  };
-
-  const onHudClick = (ev: MouseEvent) => {
-    if (disposed) return;
-    const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('button');
-    if (!btn) return;
-
-    const preset = btn.dataset.clothPreset as ClothScenePresetId | undefined;
-    if (preset && preset !== currentPresetId) {
-      loadPreset(preset, false);
-      return;
-    }
-
-    const tool = btn.dataset.clothTool as ClothInteractionTool | undefined;
-    if (tool) {
-      currentTool = tool;
-      syncHud();
-      return;
-    }
-
-    const mat = btn.dataset.clothMat as ClothMaterialId | undefined;
-    if (mat) {
-      params.material = mat;
-      sim.setMaterial(mat);
-      syncHud();
-      refreshStatus();
-      return;
-    }
-
-    switch (btn.dataset.clothAction) {
-      case 'gust':
-        sim.triggerWindBurst();
-        break;
-      case 'pin':
-        sim.togglePins();
-        syncHud();
-        break;
-      case 'obstacle':
-        params.obstacleEnabled = !params.obstacleEnabled;
-        obstacle = { ...obstacle, enabled: params.obstacleEnabled };
-        sim.setObstacle(obstacle);
-        syncFixtures();
-        syncHud();
-        break;
-      case 'wire':
-        params.showWireframe = !params.showWireframe;
-        if (wireMesh) wireMesh.visible = params.showWireframe;
-        syncHud();
-        break;
-      case 'pause':
-        setPaused(!paused);
-        break;
-      case 'reset':
-        loadPreset(currentPresetId, customCloud !== null);
-        break;
-    }
-  };
-
-  const onWindInput = () => {
-    params.windSpeed = Number(windSlider.value);
-  };
-  const onRelightInput = () => {
-    params.relightStrength = Number(relightSlider.value);
-  };
-  const onScaleInput = () => {
-    params.splatScale = Number(scaleSlider.value);
-  };
-
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointercancel', onPointerUp);
-  hudContainer.addEventListener('click', onHudClick);
-  windSlider.addEventListener('input', onWindInput);
-  relightSlider.addEventListener('input', onRelightInput);
-  scaleSlider.addEventListener('input', onScaleInput);
 
-  // Load initial woven flag preset
-  loadPreset('flag', false);
+  loadPreset('flag');
 
   return {
-    modeId: 'cloth',
-    label: 'Cloth',
+    modeId: 'hang',
     stepFrame(dt, viewportWidth, viewportHeight) {
       if (disposed) return;
 
@@ -618,132 +439,95 @@ export async function createClothMode(host: PlayModeHost): Promise<PlayModeContr
       device.queue.submit([encoder.finish()]);
       sim.schedulePickingSnapshot();
     },
-    loadSplatFile,
-    getStatusParts,
-    getSceneSlug() {
-      return `cloth-${currentPresetId}`;
-    },
-    getState() {
-      return {
-        preset: currentPresetId,
-        label: activeLabel,
-        tool: currentTool,
-        material: params.material,
-        splatCount: activeSplatCount,
-        triangleCount: sim.triangleCount,
-        vertexCount: sim.vertexCount,
-        pinned: sim.pinned,
-        paused,
-        tearCount,
-        windSpeed: params.windSpeed,
-        windAngleDeg: params.windAngleDeg,
-        gustsEnabled: params.gustsEnabled,
-        relightStrength: params.relightStrength,
-        splatScale: params.splatScale,
-        showWireframe: params.showWireframe,
-        obstacleEnabled: params.obstacleEnabled,
-        precision: sim.precision
-      };
-    },
-    setPaused,
-    async readTelemetry() {
-      const [bodies, diagnostics] = await Promise.all([
-        sim.nedoWorld.readTelemetry(),
-        sim.nedoWorld.readDiagnostics()
-      ]);
-      return {
-        bodies,
-        diagnostics: {
-          stepCount: diagnostics.stepCount,
-          nanDetected: diagnostics.nanDetected,
-          maxSpeed: diagnostics.maxSpeed
+    getState: () => ({
+      preset: currentPresetId,
+      tool: currentTool,
+      material: params.material,
+      wind: Math.min(1, params.windSpeed / STORM),
+      pinned: sim.pinned,
+      canPin: activeMesh.pinnedVertices.length > 0,
+      paused,
+      orb: params.obstacleEnabled,
+      wire: params.showWireframe,
+      relight: params.relightStrength,
+      size: params.splatScale,
+      tearCount,
+      splatCount: activeSplatCount,
+      triangleCount: sim.triangleCount,
+      vertexCount: sim.vertexCount,
+      precision: sim.precision
+    }),
+    async run(command, args) {
+      switch (command) {
+        case 'hang': {
+          const preset = HANGINGS.find((h) => h === args.preset);
+          if (!preset) throw new Error('Unknown cloth');
+          return loadPreset(preset);
         }
-      };
-    },
-    async runCommand(name, args) {
-      switch (name) {
-        case 'setClothPreset': {
-          const preset = String(args?.preset ?? 'flag') as ClothScenePresetId;
-          if (!(preset in CLOTH_SCENE_PRESETS)) {
-            return { ok: false, error: `Unknown cloth preset "${preset}"` };
-          }
-          loadPreset(preset, Boolean(args?.keepCustomCloud));
-          return { ok: true, preset, splatCount: activeSplatCount };
+        case 'setMaterial': {
+          const material = WEAVES.find((w) => w === args.material);
+          if (!material) throw new Error('Unknown material');
+          params.material = material;
+          sim.setMaterial(material);
+          break;
         }
-        case 'setClothMaterial': {
-          const mat = String(args?.material ?? 'cotton') as ClothMaterialId;
-          if (!['silk', 'cotton', 'denim', 'canvas'].includes(mat)) {
-            return { ok: false, error: `Unknown cloth material "${mat}"` };
-          }
-          params.material = mat;
-          sim.setMaterial(mat);
-          syncHud();
-          refreshStatus();
-          return { ok: true, material: mat };
-        }
-        case 'setClothTool': {
-          const tool = String(args?.tool ?? 'grab') as ClothInteractionTool;
-          if (!['grab', 'tear', 'orbit'].includes(tool)) {
-            return { ok: false, error: `Unknown cloth tool "${tool}"` };
-          }
+        case 'setTool': {
+          const tool = HANDS.find((h) => h === args.tool);
+          if (!tool) throw new Error('Unknown tool');
           currentTool = tool;
-          syncHud();
-          return { ok: true, tool };
+          showHand();
+          break;
         }
-        case 'setClothParams': {
-          if (typeof args?.windSpeed === 'number') params.windSpeed = Math.max(0, Math.min(20, args.windSpeed));
-          if (typeof args?.windAngleDeg === 'number') params.windAngleDeg = args.windAngleDeg;
-          if (typeof args?.gustsEnabled === 'boolean') params.gustsEnabled = args.gustsEnabled;
-          if (typeof args?.relightStrength === 'number') {
-            params.relightStrength = Math.max(0, Math.min(1, args.relightStrength));
-          }
-          if (typeof args?.splatScale === 'number') {
-            params.splatScale = Math.max(0.25, Math.min(2.5, args.splatScale));
-          }
-          if (typeof args?.showWireframe === 'boolean') {
-            params.showWireframe = args.showWireframe;
+        case 'setWind':
+          params.windSpeed = finite(args.strength, 'wind', 0, 1) * STORM;
+          break;
+        case 'gust':
+          sim.triggerWindBurst();
+          break;
+        case 'setPinned':
+          if ((args.pinned === true) !== sim.pinned) sim.togglePins();
+          break;
+        case 'setLook':
+          if (args.relight !== undefined) params.relightStrength = finite(args.relight, 'relight', 0, 1);
+          if (args.size !== undefined) params.splatScale = finite(args.size, 'size', 0.25, 2.5);
+          if (args.wire !== undefined) {
+            params.showWireframe = args.wire === true;
             if (wireMesh) wireMesh.visible = params.showWireframe;
           }
-          if (typeof args?.obstacleEnabled === 'boolean') {
-            params.obstacleEnabled = args.obstacleEnabled;
+          if (args.orb !== undefined) {
+            params.obstacleEnabled = args.orb === true;
             obstacle = { ...obstacle, enabled: params.obstacleEnabled };
             sim.setObstacle(obstacle);
             syncFixtures();
           }
-          syncHud();
-          return { ok: true, params: { ...params } };
-        }
-        case 'triggerClothGust':
-          sim.triggerWindBurst();
-          return { ok: true };
-        case 'toggleClothPins': {
-          const pinned = sim.togglePins();
-          syncHud();
-          return { ok: true, pinned };
-        }
-        case 'tearCloth': {
-          const a = args?.a as ClothVec3 | undefined;
-          const b = args?.b as ClothVec3 | undefined;
-          if (!a || !b) {
-            return { ok: false, error: 'Provide cut endpoints { a: [x,y,z], b: [x,y,z] }' };
-          }
-          let norm = args?.normal as ClothVec3 | undefined;
-          if (!norm) {
+          break;
+        case 'tear': {
+          const [a, b] = [point3(args.a), point3(args.b)] as unknown as [ClothVec3, ClothVec3];
+          let normal: ClothVec3;
+          if (args.normal === undefined) {
             camera.getWorldDirection(camDir);
-            const stroke = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
-            const n = new THREE.Vector3().crossVectors(stroke, camDir).normalize();
-            norm = n.lengthSq() > 1e-6 ? [n.x, n.y, n.z] : [0, 1, 0];
-          }
-          const radius = typeof args?.radius === 'number' ? args.radius : 0.068;
-          const res = await performTear(a, b, norm, radius);
-          return { ok: true, ...res, tearCount };
+            const n = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]).cross(camDir).normalize();
+            normal = n.lengthSq() > 1e-6 ? [n.x, n.y, n.z] : [0, 1, 0];
+          } else normal = point3(args.normal) as unknown as ClothVec3;
+          const torn = await performTear(a, b, normal, args.radius === undefined ? undefined : finite(args.radius, 'radius', 0.01, 1));
+          host.changed();
+          return { ...torn, tearCount };
         }
-        case 'resetCloth':
-          loadPreset(currentPresetId, customCloud !== null);
-          return { ok: true, preset: currentPresetId };
         default:
-          return { ok: false, error: `Unsupported cloth command "${name}"` };
+          throw new Error(`Cannot ${command} here`);
       }
+      host.changed();
+    },
+    setPaused(next) {
+      paused = next;
+      host.changed();
+    },
+    reset: () => loadPreset(currentPresetId),
+    // The open splat is not in this studio.
+    look: () => null,
+    async readTelemetry() {
+      const [bodies, diagnostics] = await Promise.all([sim.nedoWorld.readTelemetry(), sim.nedoWorld.readDiagnostics()]);
+      return { bodies, diagnostics };
     },
     dispose() {
       if (disposed) return;
@@ -752,10 +536,6 @@ export async function createClothMode(host: PlayModeHost): Promise<PlayModeContr
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerUp);
-      hudContainer.removeEventListener('click', onHudClick);
-      windSlider.removeEventListener('input', onWindInput);
-      relightSlider.removeEventListener('input', onRelightInput);
-      scaleSlider.removeEventListener('input', onScaleInput);
 
       canvas.classList.remove('picking');
       orbit.enabled = true;
@@ -785,7 +565,6 @@ export async function createClothMode(host: PlayModeHost): Promise<PlayModeContr
 
       binder.dispose();
       sim.dispose();
-      hudContainer.innerHTML = '';
     }
   };
 }

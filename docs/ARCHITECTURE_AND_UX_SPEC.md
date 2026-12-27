@@ -1,7 +1,7 @@
 # `tools.monroes.space` (`splat-tools`) — Architecture & UX Spec
 
-> **Status:** Approved Option 3 baseline (Monroe, 2026-12-10)
-> **Scope:** Thin ~20 KB hub shell + route-level lazy-loaded standalone tools (`/merge` v2, `/flight`, `/inspect`) + shared headless pure-TS packages.
+> **Status:** Approved Option 3 baseline (Monroe, 2026-12-10). One open splat and the pages below approved 2026-12-27.
+> **Scope:** Thin ~20 KB hub shell + lazy-loaded pages (Merge, Sky, Collision, Water, Cloth, Squish, Camera) + shared headless pure-TS packages.
 > **Non-goals:** Do not duplicate `monroes.space` (3D gallery), `splatsviewer.com` (native Apple apps), or PlayCanvas SuperSplat Editor.
 
 ---
@@ -11,7 +11,7 @@
 | Property | Owner / Repo | Role |
 | --- | --- | --- |
 | **`monroes.space`** | `StoneHub/monroe.space` | Pure, fast 3D Gaussian splat gallery (zero workbench UI). Links to Tools & Native App. |
-| **`tools.monroes.space`** | `SplatsFactory/splat-tools` *(this repo)* | Local-first browser utilities: `/merge` (Align & Merge v2), `/flight` (camera paths), `/inspect` (Inspector & Converter). |
+| **`tools.monroes.space`** | `SplatsFactory/splat-tools` *(this repo)* | Browser tools that keep files local: put splats together, clean them, make them solid, play with them and film them. |
 | **`splatsviewer.com`** | `benwilliams0540/Splats` | Native Apple apps (**Splats Viewer** + **Splats Lab**) for 10M+ splats, COLMAP, Brush training, Metal rendering. |
 | **`merge.monroes.space`** | Redirect → `tools.monroes.space/merge` | Legacy v1 URL preserved via HTTP 301 redirect once v2 launches. `splat-align-workbench` remains frozen as v1 archive. |
 
@@ -45,78 +45,90 @@ splat-tools/
 │   │   ├── icp.ts                # Trimmed point-to-point ICP fine alignment
 │   │   ├── sh.ts                 # Wigner-D SH rotation (bands l=1, 2, 3) for f_rest_0..44
 │   │   ├── plyStream.ts          # Chunked PLY header/vertex reader + streaming SH-rotated merger
-│   │   ├── sog.ts                # SOG container/meta.json header inspector
+│   │   ├── fixSky.ts             # Sky dome and floaters, baked into a PLY
+│   │   ├── scanShell.ts          # Collision shell around a whole splat
+│   │   ├── solids.ts             # Shell settings, shapes and water as one undoable state
+│   │   ├── shore.ts, clearWater.ts  # Finds a lake from one click; takes scanned water out
+│   │   ├── level.ts              # Turns splats, solids and camera paths together
 │   │   └── synthetic.ts          # Deterministic 3DGS PLY fixture generator (with SH)
 │   ├── viewer/                   # @splat-tools/viewer (camera, picking, minimap, adapter)
 │   │   ├── adapter.ts            # SplatViewerAdapter contract (single, inset, overlay, pick)
 │   │   ├── inMemory.ts           # Deterministic headless viewer for replay tests
 │   │   ├── minimap.ts            # 2D top-down XZ projection + hit testing
 │   │   └── playcanvas.ts         # Lazy PlayCanvas adapter factory (never in hub bundle)
-│   └── ui/                       # @splat-tools/ui — shared tool chrome (lazy `ui-chrome` chunk)
-│       ├── chrome.css            # Stage, HUD, rail, readout, button and File Tray marker styles
-│       └── index.ts              # railInset(): centre a view in the area the rail leaves visible
-├── tools/
-│   ├── merge/                    # @splat-tools/merge — /merge v2 (lazy chunk)
-│   │   ├── controller.ts         # Replayable MergeController (Undo/Redo, Sim3, ICP, chunked export)
-│   │   ├── commands.ts           # Agent/WebMCP commands (window.splatTools.merge)
-│   │   └── ui.ts                 # Dual-view / Overlay + XZ minimap + landmark panel
-│   ├── flight/                   # @splat-tools/flight — /flight adapter (lazy chunk)
-│   │   └── ui.ts                 # .flight.json validator and camera path editor
-│   ├── flight-cli/               # @splat-tools/flight-cli — Node recorder + local editors (formerly splat-flight)
-│   ├── inspect/                  # @splat-tools/inspect — /inspect (zero-WebGL lazy chunk)
-│   │   └── ui.ts                 # Instant PLY/SOG header, SH degree, bounds & opacity audit
-│   ├── sky/                      # /sky — Fix Sky dome + floater prune (lazy chunk)
-│   ├── physics/                  # /physics — solids and water for a scan (lazy chunk)
-│   └── play/                     # /play — WebGPU Stage, Cloth, Squish and Water (lazy chunk)
+│   └── ui/                       # @splat-tools/ui — what every page shares (lazy `ui-chrome` chunk)
+│       ├── host.ts               # OpenSplat, Page and ToolHost: what the hub and a page know of each other
+│       ├── frame.ts              # View, panel, bottom bar, sliders and buttons
+│       ├── commands.ts           # Helpers for command lists
+│       └── chrome.css
+├── tools/                        # One lazy chunk each
+│   ├── merge/                    # Merge (PlayCanvas): two splats become one
+│   ├── sky/                      # Sky: a clean sky, floaters removed
+│   ├── collision/                # Collision: shell, patches, shapes, test balls
+│   ├── water/                    # Water: runs it, and marks where it goes
+│   ├── play/                     # Cloth and Squish, and what the pages draw with
+│   │   ├── splat/                # openSplat.ts loads, SplatView.ts draws, work.ts measures the open splat
+│   │   ├── runtime/              # Frame loop, GPU sorting, timings
+│   │   └── modes/                # cloth, tet (Squish), water
+│   ├── flight/                   # Camera: draws and flies a path
+│   └── flight-cli/               # @splat-tools/flight-cli — Node recorder + local editors (formerly splat-flight)
 └── apps/
-    └── hub/                      # tools.monroes.space thin shell (~20 KB raw / <8 KB gz)
+    └── hub/                      # tools.monroes.space thin shell (~18 KB raw / <8 KB gz)
         ├── index.html
-        ├── vite.config.ts        # Route-level manualChunks isolation
+        ├── vite.config.ts        # One chunk per page
         └── src/
-            ├── main.ts           # History router + dynamic import() loader + bar + Tray button
-            ├── fileTray.ts       # Shared in-memory File handle store across tools
-            ├── trayKinds.ts      # File kind by name + which tools can open each kind
-            ├── trayPanel.ts      # Lazy `tray-panel` chunk: popover, "Open in", hub command bus
+            ├── main.ts           # Addresses, the open splat, page loading
+            ├── splatMenu.ts      # Lazy: open, examples, straighten; hub commands
+            ├── saveMenu.ts       # Lazy: what can be saved, and the files
+            ├── recorder.ts       # Lazy: films the page's canvas
             └── style.css         # Design tokens, bar and home page only
 ```
 
 ### Dependency Rules
 1. `packages/contracts` and `packages/io` have **zero DOM and zero PlayCanvas imports** — they run identically in the browser, Web Workers, Node CLIs, and future Splats Lab bridge scripts.
-2. `apps/hub` imports **only** lightweight types and lazy `() => import(...)` loaders for `tools/*`. Visiting `/` or `/inspect` must never download `/merge` or PlayCanvas.
-3. No tool may import another tool directly; tools pass files via the Hub's `FileTray` and state via `@splat-tools/contracts` JSON documents.
-4. Tool chrome comes from `@splat-tools/ui`. Tools and the lazy tray panel import it; the hub entry never does, so it stays out of the shell budget.
+2. `apps/hub` imports **only** lightweight types and lazy `() => import(...)` loaders for `tools/*`. Visiting `/` must never download a page or PlayCanvas.
+3. Pages know nothing of each other. They share the open splat through `ToolHost`, and draw it with `tools/play/src/splat`, which any page may import.
+4. What a page looks like comes from `@splat-tools/ui`. Pages and the lazy menus import it; the hub entry takes only its types, so it stays out of the shell budget.
 
-### Shell, Chrome & File Tray
+### One Open Splat
 
-Every tool route fills the viewport under a 44 px bar. Tools appear in workflow order: Inspect, Merge, Sky, Physics, Flight, Play.
+Someone works on one splat at a time (Monroe, 2026-12-27). The hub holds it as an `OpenSplat`: its file or example, how it is turned, and `work`: collision and water (`solids`), a camera path (`path`) and an applied sky (`sky`). A page reads and changes `host.splat.work`, so what is made on one page is there on the next, with nothing to save in between. Until someone opens or changes a splat, each page shows the example that suits it best. Everything lives in page memory only.
 
-**Chrome classes (`packages/ui/src/chrome.css`).** A tool root is `.ui.ui-stage`. Inside it:
+The top bar is the same everywhere:
+
+- **Splat menu** (the open splat's name): Open Splat, Examples, and This Splat with its number of splats, size, Straighten and Flip. It takes the place of the File Tray, of an Open button on every page, and of Inspect.
+- **Pages**, in the order of the work: Merge, Sky, Collision, Water, Cloth, Squish, Camera.
+- **Record** films the page's canvas to WebM.
+- **Save** offers the splat, collision, water and the camera path, plus what the page adds with `saves()`.
+
+Files dropped anywhere open the same way. A `.colliders.json`, `.water.json` or `.flight.json` goes onto the open splat.
+
+**Straighten.** Splats rarely stand upright, and water needs them to. One slider rolls the splat as it is seen, so two sides at right angles are enough. Leveling by clicking three spots was tried and dropped: clicks fall through dark spots onto the mirror image below. Shapes and paths turn along. Water does not, so it has to go first. A saved splat always opens the way it was shown. A collision file keeps the turn as `scene.rotation`, from the splat file's own coordinates to those of everything else in the document, and works with both the first file and the straightened one.
+
+**A page** is a function `(container, host) => Page` (`packages/ui/src/host.ts`). `Page` says what the bar needs: its canvas, where the camera stands, what it can save, and whether it takes a new splat without starting over. A page keeps the camera of the one before it once someone has moved it.
+
+**Layout** (`packages/ui/src/chrome.css`). A page is `.ui.ui-stage`:
 
 | Class | Role |
 | --- | --- |
-| `.ui-view` | The 3D canvas, full-bleed |
-| `.ui-hud` + `.ui-group.glass` | Floating button capsules, top left |
-| `.ui-rail.glass` | Floating panel, right. Add `.has-rail` to the stage; add `.rail-docked` when the view must not run under it (`/merge`) |
-| `.ui-readout.glass` | One-line status, bottom left |
-| `.ui-label`, `.ui-row`, `.ui-slider` | Rail section heading, button row, labelled range input |
-| `.tray-io` | Amber tray glyph on any control that reads from or writes to the File Tray |
+| `.ui-view` | The 3D canvas, under the panel |
+| `.ui-rail.glass` | The one panel, right |
+| `.ui-foot` + `.ui-bar.glass` | Bottom left: Pause, Reset and what else acts on time |
+| `.ui-chip.glass` | One line of status, only when there is something to say |
+| `.ui-hud` + `.ui-group.glass` | Merge only, until it gets the same layout |
 
-Below 760 px the view stacks above the rail and the HUD becomes one swipeable row. Labels name the function only; tools carry no explanatory copy.
+Below 760 px the view stacks above the panel. Labels name the function only; pages carry no explanatory copy.
 
-**File Tray.** The bar's Tray button shows the file count and opens a popover listing each file with its kind, size, a remove button and "Open in" links for the tools that accept that kind (`TRAY_TARGETS` in `trayKinds.ts`). Adding a file from any tool or by dropping it anywhere on the page opens the popover briefly with only the new file, so a save in `/physics` offers Play and Flight in place. Files are identified by name and size, newest first, and live only in page memory.
-
-**Handoff.** "Open in" moves the file to the front of the tray, navigates, and passes it to the target tool through `host.takeHandoff()`. The tool loads it on mount; the handoff is consumed once and dropped if the user navigates elsewhere.
-
-**Hub commands.** `window.splatTools.hub` exposes `list_tray`, `open_in { name, tool }`, `remove_file { name }` and `clear_tray`. `open_in` rejects a tool that cannot open that kind.
+**Hub commands.** `window.splatTools.hub` has `getState`, `openExample { id }`, `go { page }`, `straighten { degrees }`, `save { what, download }` and `setRecording { on }`.
 
 ### Splat Rendering & Timings
 
-`/play` and `/flight` draw splats with three.js `WebGPURenderer` through two pipelines in `tools/play/src`.
+Every page but Merge draws splats with three.js `WebGPURenderer` through two pipelines in `tools/play/src`.
 
 | Splats | Used by | Data | Sort |
 | --- | --- | --- | --- |
-| Static (`splat/WebGPUSplatMesh.ts`) | Stage, Water, `/flight` | One float texture written once per scene (`splatDataTexture.ts`), three texels per splat | CPU counting sort in a Web Worker (`SplatDepthSorter.ts`); a re-sort uploads one `uint32` per splat |
-| Deforming (`runtime/gpuSplatPipeline.ts`) | Cloth, Squish | GPU buffers a simulation writes every frame | GPU bitonic sort and gather, every frame |
+| Static (`splat/WebGPUSplatMesh.ts`) | Sky, Collision, Water, Cloth's surroundings, Camera | One float texture written once per scene (`splatDataTexture.ts`), three texels per splat | CPU counting sort in a Web Worker (`SplatDepthSorter.ts`); a re-sort uploads one `uint32` per splat |
+| Deforming (`runtime/gpuSplatPipeline.ts`) | Cloth's fabric, Squish | GPU buffers a simulation writes every frame | GPU bitonic sort and gather, every frame |
 
 Squish (`modes/tet`) puts a coarse cage of tetrahedra around an object, simulates the cage, and moves each splat with the cell it sits in. `liftObject.ts` gets the object out of a scan first:
 
@@ -130,7 +142,9 @@ The static pipeline also runs on the WebGL2 fallback. Its draw order follows the
 
 **Antialiasing.** The WebGPU renderer uses 4x MSAA only when it draws below 1.5 device pixels per CSS pixel on a desktop GPU (`runtime/antialias.ts`). On denser displays it is off: multisampling every overlapping splat roughly halved the frame rate, and splats have no hard edges to smooth. Mesh edges and one-pixel lines (poles, grids, collider wireframes) are slightly stepped without it. `?aa=1` and `?aa=0` force it on or off, and `getPerf` reports the choice as `msaaSamples`. The WebGL2 fallback never antialiases.
 
-**Water.** `modes/water` floods a scan.
+**A sky** is part of a PLY file, after the splats of the place (`comment splats_fix_sky_v1`). `loaders.ts` keeps the two apart as `GaussianSplatScene.sky`, so sizes, collision and picking don't see a dome around the place. Merge leaves it out.
+
+**Water.** `modes/water` floods a splat.
 
 - `bedMap.ts` reads the floor, furniture and walls out of the splats as a height map. Anything overhead, such as a wing or a tabletop, lets water under it.
 - `WaterSim.ts` runs shallow water, floating balls and caustics in WebGPU compute. NeDO has no fluid solver, so this is separate from it. Volume is conserved.
@@ -141,19 +155,18 @@ The static pipeline also runs on the WebGL2 fallback. Its draw order follows the
 - **Spring** (`springRun.ts`, `springScene.ts`): 1,600 drops are followed from the pipe over height maps of the scan's stones. Their paths carry the splats, and where they land feeds the pool. Past the pool the ground soaks the water up.
 - The water that was scanned is taken out of both scene files, apart from a few thin dribbles at the spring. The files are not in the repo. The dam loads from `assets.monroes.space`, which lets `tools.monroes.space` and `localhost:8080` read it. The spring still needs work, so it only shows in a local build that has its files in `apps/hub/public/demos`.
 
-**Physics.** `tools/physics` edits what a scan is made of: solids and water, saved together in `colliders.json` (`packages/contracts/src/colliders.ts`, `water.ts`).
+**Collision and water** are saved together or apart in one format (`packages/contracts/src/colliders.ts`, `water.ts`).
 
-- **Solid.** `scanShell.ts` in `packages/io` builds the shell over the whole scan rather than one block around its middle. Shapes and patches are added by hand.
-- **Straighten.** Scans rarely stand upright, and water needs them to. One slider rolls the scan as it is seen, against level lines, so two sides at right angles are enough. Leveling by clicking three spots was tried and dropped: clicks fall through dark spots onto the mirror image below. The file keeps the turn as `scene.rotation`, from the scan file's own coordinates to those of everything else in the document. Play and Flight turn the scan the same way when they open the file.
-- **Water.** `findShore` spreads out from one click until it meets the bank, and marks where the ground drops away as the spill edge. It cannot always tell a drop from a place where the scan ends, so every mark can be dragged, drawn over or deleted. `clearWater` takes the scanned water out when the file is opened. The scan itself is never changed.
-- **Try** and `/play?mode=water` run the same `WaterRun` from the same file (`modes/water/fileWater.ts`), one body of water at a time.
+- `scanShell.ts` in `packages/io` builds the shell over the whole splat rather than one block around its middle. Shapes and patches are added by hand.
+- `findShore` spreads out from one click until it meets the bank, and marks where the ground drops away as the spill edge. It cannot always tell a drop from a place where the splat ends, so every mark can be dragged, drawn over or deleted. `clearWater` takes the scanned water out when the splat is shown. The file itself is never changed.
+- Water runs the marked water if there is some (`modes/water/fileWater.ts`), one body at a time, then an example's own scene, and otherwise fills the splat from its floor.
 - Waves only stay steady while they cross less than a cell per step. `WaterSim.ts` therefore shortens time in small pools, and lets heaped water carry waves only up to `WAVE_HEAP`.
 
-**Timings.** Both tools collect frame, CPU, sort and GPU pass times (`runtime/framePerf.ts`).
+**Timings.** These pages collect frame, CPU, sort and GPU pass times (`runtime/framePerf.ts`).
 
 - `?perf=1` shows them in the status line and turns on GPU timestamp queries.
-- Commands: `getPerf`, `resetPerf`, `setPerfReadout { enabled }`, and in `/play` `setAutoOrbit { enabled, speed }`.
-- `node scripts/perf-baseline.mjs <origin> [--scan <file>]` runs Stage, Cloth, Squish, Water and `/flight` with a moving camera and prints a table; `--aa 0|1` and `--dpr <n>` set antialiasing and pixel density. It needs Playwright, which this repo does not depend on. Run it on both revisions when changing a renderer.
+- Commands: `getPerf`, `resetPerf` and `setAutoOrbit { enabled, speed }`.
+- `node scripts/perf-baseline.mjs <origin> [--scan <file>]` runs Collision, Cloth, Squish, Water and Camera with a moving camera and prints a table; `--aa 0|1` and `--dpr <n>` set antialiasing and pixel density. It needs Playwright, which this repo does not depend on. Run it on both revisions when changing a renderer.
 
 GPU draw time from timestamp queries overstates the cost when frames queue up. The frame interval with the frame-rate cap off is the number to compare.
 
@@ -191,7 +204,7 @@ GPU draw time from timestamp queries overstates the cost when frames queue up. T
    - Vertices transformed and streamed in bounded chunks (`65,536` vertices/chunk ≈ 16 MB peak) into `Blob` parts or `FileSystemWritableFileStream` (when supported).
    - Rotates positions `(x, y, z)`, normals `(nx, ny, nz)` if present, log-scales `scale_0..2` (`+ ln(s)`), quaternions `rot_0..3`, **and Spherical Harmonics `f_rest_0..44` via exact Wigner-D matrices for bands $l=1, 2, 3$**.
    - **Schema Normalization:** When Target and Source have different SH degrees (e.g., Target SH3 + Source SH0), merges into the requested target SH degree (zero-padding missing bands or truncating higher bands) instead of throwing.
-   - **`.sog` Roadmap:** `@splat-tools/io/sog` inspects `.sog` / `meta.json` headers now; Phase 2 adds Worker-based `.sog` decode/re-encode so users can align `.sog` files directly.
+   - **`.sog`** files can't be opened yet.
 6. **First-Class Agent & Splats Lab Contract:**
    - **Bidirectional `alignment-session.json` v2:** Export AND import/replay sessions across browser `/merge`, Node CLI, and Splats Lab. Includes source/target fingerprints (vertex count, SH degree, bounds, optional SHA-256 of header+sample), coordinate convention, landmarks, coarse Sim3, optional ICP-refined Sim3, per-pair residuals, and provenance.
    - **Unified Command Bus (`window.splatTools.merge.run(name, args)` + WebMCP):** Mirrors `splat-flight/studio/commands.mjs`. Every UI button, keyboard shortcut, and agent tool call executes the exact same validated command (`get_state`, `load_synthetic`, `set_landmark`, `toggle_landmark`, `solve`, `refine_icp`, `import_session`, `export_session`, `undo`, `redo`, `set_view_mode`).
@@ -213,10 +226,9 @@ GPU draw time from timestamp queries overstates the cost when frames queue up. T
      - **Retina pixel-ratio capping** during camera motion (`moving: 1.5, still: 2.0, movingPixels: 1.75M`).
      - **Single-copy multi-view / inset support** (`createInset` for `/flight`'s 3D overview + camera PiP, and `/merge`'s overlay/split modes).
      - **Unified camera controls** (`WASD + QE`, mouse orbit/pan, scroll zoom, Shift boost, gamepad).
-3. **Zero-Reupload Handoff via Hub File Tray:**
-   - Drop a local `.ply` or `.sog` into `tools.monroes.space` once → inspect in `/inspect` → align & export in `/merge` → open directly in `/flight` to author a `.flight.json` loop → hand `.flight.json` to `splat-flight record` or Splats Lab for high-res video encoding.
+3. **No saving in between:** the merged splat is the open splat, so Camera draws a path over it right away. Its `.flight.json` goes to `splat-flight record` or Splats Lab for high-res video encoding.
 4. **Graduated Migration Path for `splat-flight`:**
-   - Phase A *(now)*: `/flight` route validates/previews `.flight.json` files.
+   - Phase A *(done)*: `/camera` draws, checks, flies and saves `.flight.json` files.
    - Done 2026-12-23: the whole `splat-flight` repo now lives in `tools/flight-cli`; `splat-flight` paths in this document mean that folder.
    - Phase B *(next milestone)*: Move `splat-flight`'s pure `src/path/*`, `src/check/*`, `src/scene/*` and `studio/*` UI into `tools/flight` powered by `@splat-tools/viewer`, while `splat-flight`'s Node CLI imports the same pure modules (zero fork drift).
 
@@ -230,7 +242,7 @@ Using the same zero-maintenance static-assets model already proven in `splat-fli
 - **Worker / Project name:** `splat-tools`
 - **Custom Domain:** `tools.monroes.space` (Cloudflare DNS CNAME/Worker route)
 - **Assets directory:** `./apps/hub/dist`
-- **SPA fallback:** `not_found_handling: "single-page-application"` so `/merge`, `/flight`, and `/inspect` deep links serve `index.html` cleanly with HTTP 200.
+- **SPA fallback:** `not_found_handling: "single-page-application"` so links to a page serve `index.html` cleanly with HTTP 200.
 - **Caching:**
   - `/assets/*` (content-hashed Vite chunks): `Cache-Control: public, max-age=31536000, immutable`
   - `/index.html`: `Cache-Control: public, max-age=0, must-revalidate`
@@ -251,7 +263,7 @@ Implemented either as Cloudflare Bulk/Single Redirect Rules on the `monroes.spac
 | `https://monroes.space/tools` | `301` | `https://tools.monroes.space/` |
 
 ### Cutover Sequence (When Monroe Approves)
-1. Deploy `splat-tools` to `tools.monroes.space` first; verify `/`, `/merge`, `/flight`, `/inspect` and bundle budgets in a real browser.
+1. Deploy `splat-tools` to `tools.monroes.space` first; verify `/`, every page and bundle budgets in a real browser.
 2. Add the Cloudflare Redirect Rule for `merge.monroes.space/*` → `tools.monroes.space/merge`.
 3. Add a subtle `Tools` nav link on `monroes.space` pointing to `https://tools.monroes.space`.
 4. Archive `SplatsFactory/splat-align-workbench` with a README pointer to `tools.monroes.space/merge`.

@@ -128,7 +128,6 @@ export function fileWaterSetup(name: string, scan: GaussianSplatScene, document:
   const outdoors = isOutdoors(scanShape(full));
   const shown = biggestFirst(cloud);
   return {
-    key: 'custom',
     name,
     scene: { ...full, ...shown },
     depth,

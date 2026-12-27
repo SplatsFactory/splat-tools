@@ -14,12 +14,10 @@ import {
   evalShBand2,
   evalShBand3,
   invertSim3,
-  isSogArchivePrefix,
   mulMat3,
   mulMat3Vec3,
   normVec3,
   parsePlyHeaderFromBytes,
-  parseSogMetaJson,
   quaternionToMat3,
   readPlyHeader,
   refineSim3Icp,
@@ -311,22 +309,5 @@ describe('@splat-tools/io — Streaming PLY & SOG', () => {
         4
       );
     }
-  });
-
-  it('detects SOG archive headers and parses meta.json', () => {
-    expect(isSogArchivePrefix(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14]))).toBe(true);
-    expect(isSogArchivePrefix(new Uint8Array([0x70, 0x6c, 0x79, 0x0a]))).toBe(false);
-
-    const meta = parseSogMetaJson({
-      version: 2,
-      count: 450_000,
-      antialias: true,
-      means: { mins: [-5, -2, -5], maxs: [5, 3, 5], files: ['means_l.webp', 'means_u.webp'] },
-      shN: { bands: 2, files: ['shN_centroids.webp', 'shN_labels.webp'] }
-    });
-    expect(meta.vertexCount).toBe(450_000);
-    expect(meta.shDegree).toBe(2);
-    expect(meta.textures).toContain('means_l.webp');
-    expect(meta.bounds?.max).toEqual([5, 3, 5]);
   });
 });

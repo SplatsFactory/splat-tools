@@ -1,7 +1,9 @@
 /// <reference types="vite/client" />
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import uiSourceRaw from '../ui.ts?raw';
+import pageSource from '../page.ts?raw';
+import clothSource from '../cloth.ts?raw';
+import squishSource from '../squish.ts?raw';
 import bindSplatsWgslRaw from '../modes/cloth/bindSplats.wgsl?raw';
 import { CLOTH_PROJECT_WGSL } from '../modes/cloth/clothProjectWgsl';
 import { TET_SPLAT_DEFORM_WGSL } from '../modes/tet/tetDeformWgsl';
@@ -14,274 +16,85 @@ import {
   selectWebGPUFeatures
 } from './playRuntime';
 import { PlayModeManager } from './modeManager';
-import { createPlayCommandRegistry } from './playCommands';
-import {
-  normalizePlayModeId,
-  type PlayModeController,
-  type PlayModeHost,
-  type PlayModeId
-} from './modeTypes';
+import { createCancelledController, type PlayModeController, type PlayModeHost, type PlayModeId } from './modeTypes';
 
-const unusedLoader = async (): Promise<PlayModeController> => {
-  throw new Error('This test does not open Water.');
-};
-
-function makeStubController(
-  modeId: PlayModeId,
-  label: string,
-  events: string[]
-): PlayModeController & { paused: boolean; disposed: boolean } {
-  const ctrl = {
-    modeId,
-    label,
-    paused: false,
-    disposed: false,
-    stepFrame: vi.fn(),
-    loadSplatFile: vi.fn(async () => {}),
-    getStatusParts: () => [label],
-    getState: () => ({ modeLabel: label, paused: ctrl.paused }),
-    getSceneSlug: () => modeId,
-    setPaused(next: boolean) {
-      ctrl.paused = next;
-      events.push(`pause:${modeId}:${next}`);
-      return ctrl.paused;
-    },
-    async readTelemetry() {
-      return { bodies: [{ id: 1, mode: modeId }], diagnostics: { stepCount: 12 } };
-    },
-    runCommand(name: string, args?: Record<string, unknown>) {
-      events.push(`cmd:${modeId}:${name}`);
-      return { ok: true, modeId, name, args: args ?? {} };
-    },
-    dispose() {
-      ctrl.disposed = true;
-      events.push(`dispose:${modeId}`);
-    }
-  };
-  return ctrl;
+function stubMode(modeId: PlayModeId, events: string[]): PlayModeController {
+  return { ...createCancelledController(modeId), dispose: () => void events.push(`dispose:${modeId}`) };
 }
+const createHost = (isCancelled: () => boolean) => ({ isCancelled }) as PlayModeHost;
 
-function makeFakeHost(isCancelled: () => boolean): PlayModeHost {
-  return {
-    runtime: {} as PlayModeHost['runtime'],
-    hudContainer: { innerHTML: '' } as unknown as HTMLElement,
-    isCancelled,
-    setStatus: vi.fn(),
-    getTrayFiles: () => [],
-    addTrayFile: vi.fn(),
-    refreshTrayButton: vi.fn()
-  };
+/** A loader that waits until it is told to finish. */
+function slowLoader() {
+  let finish!: (mode: PlayModeController) => void;
+  const made = new Promise<PlayModeController>((resolve) => (finish = resolve));
+  const loader = { host: null as PlayModeHost | null, finish, load: async (host: PlayModeHost) => ((loader.host = host), made) };
+  return loader;
 }
+const settled = () => new Promise((done) => setTimeout(done));
 
-describe('@splat-tools/play — lazy mode manager, teardown & command bus', () => {
-  it('normalizes mode IDs including the Squish alias for tet', () => {
-    expect(normalizePlayModeId('stage')).toBe('stage');
-    expect(normalizePlayModeId('cloth')).toBe('cloth');
-    expect(normalizePlayModeId('tet')).toBe('tet');
-    expect(normalizePlayModeId('squish')).toBe('tet');
-    expect(normalizePlayModeId('  SQUISH ')).toBe('tet');
-    expect(normalizePlayModeId('unknown')).toBeNull();
-    expect(normalizePlayModeId(null)).toBeNull();
-  });
-
-  it('loads modes lazily and disposes the previous mode before activating the next', async () => {
+describe('one mode at a time', () => {
+  it('loads a mode when it is asked for, and disposes the one before first', async () => {
     const events: string[] = [];
-    const stageLoader = vi.fn(async () => {
-      events.push('load:stage');
-      return makeStubController('stage', 'Stage', events);
-    });
-    const clothLoader = vi.fn(async () => {
-      events.push('load:cloth');
-      return makeStubController('cloth', 'Cloth', events);
-    });
-    const tetLoader = vi.fn(async () => {
-      events.push('load:tet');
-      return makeStubController('tet', 'Squish', events);
-    });
-
-    const mgr = new PlayModeManager({
-      loaders: { stage: stageLoader, cloth: clothLoader, tet: tetLoader, water: unusedLoader },
-      createHost: (_id, isCancelled) => makeFakeHost(isCancelled)
-    });
-
-    expect(stageLoader).not.toHaveBeenCalled();
-    expect(clothLoader).not.toHaveBeenCalled();
-    expect(tetLoader).not.toHaveBeenCalled();
-
-    await mgr.switchTo('stage');
-    expect(stageLoader).toHaveBeenCalledTimes(1);
-    expect(clothLoader).not.toHaveBeenCalled();
-    expect(tetLoader).not.toHaveBeenCalled();
-    expect(mgr.modeId).toBe('stage');
-
-    await mgr.switchTo('cloth');
-    expect(clothLoader).toHaveBeenCalledTimes(1);
-    expect(tetLoader).not.toHaveBeenCalled();
-    expect(mgr.modeId).toBe('cloth');
-
-    await mgr.switchTo('tet');
-    expect(tetLoader).toHaveBeenCalledTimes(1);
-    expect(mgr.modeId).toBe('tet');
-
-    mgr.dispose();
-    expect(mgr.active).toBeNull();
-    expect(mgr.modeId).toBeNull();
-
-    expect(events).toEqual([
-      'load:stage',
-      'dispose:stage',
-      'load:cloth',
-      'dispose:cloth',
-      'load:tet',
-      'dispose:tet'
-    ]);
+    const load = (id: PlayModeId) => vi.fn(async () => (events.push(`load:${id}`), stubMode(id, events)));
+    const loaders = { drop: load('drop'), hang: load('hang') };
+    const modes = new PlayModeManager({ loaders, createHost });
+    expect(loaders.drop).not.toHaveBeenCalled();
+    expect((await modes.switchTo('drop'))?.modeId).toBe('drop');
+    expect(loaders.hang).not.toHaveBeenCalled();
+    await modes.switchTo('hang');
+    // The mode that is open already is not loaded again.
+    await modes.switchTo('hang');
+    expect(modes.active?.modeId).toBe('hang');
+    modes.dispose();
+    expect(modes.active).toBeNull();
+    expect(events).toEqual(['load:drop', 'dispose:drop', 'load:hang', 'dispose:hang']);
+    expect(await modes.switchTo('drop')).toBeNull();
   });
 
-  it('cancels and disposes a slow superseded mode switch without clobbering the newer mode', async () => {
+  it('loads once when it is asked twice', async () => {
+    const drop = vi.fn(async () => stubMode('drop', []));
+    const modes = new PlayModeManager({ loaders: { drop }, createHost });
+    const [a, b] = await Promise.all([modes.switchTo('drop'), modes.switchTo('drop')]);
+    expect(a).toBe(b);
+    expect(drop).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops a slow mode that was overtaken', async () => {
     const events: string[] = [];
-    let resolveCloth!: (ctrl: PlayModeController) => void;
-    let clothHost!: PlayModeHost;
-
-    const mgr = new PlayModeManager({
-      loaders: {
-        stage: async () => makeStubController('stage', 'Stage', events),
-        cloth: (host) => {
-          clothHost = host;
-          return new Promise<PlayModeController>((resolve) => {
-            resolveCloth = resolve;
-          });
-        },
-        water: unusedLoader,
-        tet: async () => {
-          events.push('load:tet');
-          return makeStubController('tet', 'Squish', events);
-        }
-      },
-      createHost: (_id, isCancelled) => makeFakeHost(isCancelled)
-    });
-
-    await mgr.switchTo('stage');
-    const clothPromise = mgr.switchTo('cloth');
-    expect(clothHost.isCancelled()).toBe(false);
-
-    // Supersede cloth with tet before cloth resolves
-    const tetCtrl = await mgr.switchTo('tet');
-    expect(tetCtrl?.modeId).toBe('tet');
-    expect(clothHost.isCancelled()).toBe(true);
-
-    // Resolve stale cloth loader now -> must immediately dispose and never replace tet
-    const staleCloth = makeStubController('cloth', 'Cloth', events);
-    resolveCloth(staleCloth);
-    const clothResult = await clothPromise;
-    expect(clothResult).toBeNull();
-    expect(staleCloth.disposed).toBe(true);
-    expect(mgr.modeId).toBe('tet');
-
-    mgr.dispose();
+    const slow = slowLoader();
+    const modes = new PlayModeManager({ loaders: { hang: slow.load, drop: async () => stubMode('drop', events) }, createHost });
+    const hang = modes.switchTo('hang');
+    await settled();
+    expect(slow.host?.isCancelled()).toBe(false);
+    await modes.switchTo('drop');
+    expect(slow.host?.isCancelled()).toBe(true);
+    slow.finish(stubMode('hang', events));
+    expect(await hang).toBeNull();
+    expect(events).toEqual(['dispose:hang']);
+    expect(modes.active?.modeId).toBe('drop');
   });
 
-  it('disposes an in-flight mode controller if manager is disposed mid-load', async () => {
+  it('drops a mode that loads after the page was left', async () => {
     const events: string[] = [];
-    let resolveStage!: (ctrl: PlayModeController) => void;
-    let stageHost!: PlayModeHost;
-
-    const mgr = new PlayModeManager({
-      loaders: {
-        stage: (host) => {
-          stageHost = host;
-          return new Promise<PlayModeController>((resolve) => {
-            resolveStage = resolve;
-          });
-        },
-        cloth: async () => makeStubController('cloth', 'Cloth', events),
-        tet: async () => makeStubController('tet', 'Squish', events),
-        water: unusedLoader
-      },
-      createHost: (_id, isCancelled) => makeFakeHost(isCancelled)
-    });
-
-    const p = mgr.switchTo('stage');
-    mgr.dispose();
-    expect(stageHost.isCancelled()).toBe(true);
-
-    const lateCtrl = makeStubController('stage', 'Stage', events);
-    resolveStage(lateCtrl);
-    expect(await p).toBeNull();
-    expect(lateCtrl.disposed).toBe(true);
+    const slow = slowLoader();
+    const modes = new PlayModeManager({ loaders: { squish: slow.load }, createHost });
+    const squish = modes.switchTo('squish');
+    await settled();
+    modes.dispose();
+    expect(slow.host?.isCancelled()).toBe(true);
+    slow.finish(stubMode('squish', events));
+    expect(await squish).toBeNull();
+    expect(events).toEqual(['dispose:squish']);
   });
 
-  it('routes unified window.splatTools.play commands across Stage, Cloth, and Squish modes', async () => {
-    const events: string[] = [];
-    const mgr = new PlayModeManager({
-      loaders: {
-        stage: async () => makeStubController('stage', 'Stage', events),
-        cloth: async () => makeStubController('cloth', 'Cloth', events),
-        tet: async () => makeStubController('tet', 'Squish', events),
-        water: unusedLoader
-      },
-      createHost: (_id, isCancelled) => makeFakeHost(isCancelled)
-    });
-
-    await mgr.switchTo('stage');
-
-    const registry = createPlayCommandRegistry({
-      getModeId: () => mgr.modeId,
-      getActiveController: () => mgr.active,
-      switchMode: (id) => mgr.switchTo(id),
-      getRuntimeMeta: () => ({
-        safariShimActive: true,
-        weightsSource: 'same-origin-fetch',
-        weightsPrecision: 'f16'
-      })
-    });
-
-    const initialState = await registry.run<Record<string, unknown>>('getState');
-    expect(initialState.mode).toBe('stage');
-    expect(initialState.safariShimActive).toBe(true);
-    expect(initialState.weightsSource).toBe('same-origin-fetch');
-    expect(initialState.availableModes).toEqual(['stage', 'cloth', 'tet', 'water']);
-
-    // Stage command works in stage mode, cloth command is rejected cleanly
-    expect(await registry.run('setDebugMode', { mode: 'wireframe' })).toMatchObject({
-      ok: true,
-      modeId: 'stage',
-      name: 'setDebugMode'
-    });
-    expect(await registry.run('setClothPreset', { preset: 'flag' })).toMatchObject({
-      ok: false
-    });
-
-    // Switch to cloth mode
-    const clothSwitch = await registry.run<Record<string, unknown>>('setMode', { mode: 'cloth' });
-    expect(clothSwitch.ok).toBe(true);
-    expect(clothSwitch.mode).toBe('cloth');
-    expect(await registry.run('tearCloth', { a: [0, 1, 0], b: [0.5, 1, 0] })).toMatchObject({
-      ok: true,
-      modeId: 'cloth',
-      name: 'tearCloth'
-    });
-
-    // Switch via 'squish' alias -> canonical 'tet'
-    const tetSwitch = await registry.run<Record<string, unknown>>('setMode', { mode: 'squish' });
-    expect(tetSwitch.ok).toBe(true);
-    expect(tetSwitch.mode).toBe('tet');
-    expect(await registry.run('setTetMaterial', { material: 'jelly' })).toMatchObject({
-      ok: true,
-      modeId: 'tet',
-      name: 'setTetMaterial'
-    });
-    expect(await registry.run('setPaused', { paused: true })).toMatchObject({
-      ok: true,
-      mode: 'tet',
-      paused: true
-    });
-
-    const telemetry = await registry.run<{ bodies: unknown[]; diagnostics: unknown }>('readTelemetry');
-    expect(telemetry.bodies).toHaveLength(1);
-
-    mgr.dispose();
+  it('says so when a page has no such mode, and still opens another', async () => {
+    const modes = new PlayModeManager({ loaders: { drop: async () => stubMode('drop', []) }, createHost });
+    await expect(modes.switchTo('squish')).rejects.toThrow('no squish');
+    expect((await modes.switchTo('drop'))?.modeId).toBe('drop');
   });
+});
 
+describe('@splat-tools/play', () => {
   it('builds a valid WebGPU [0, 1] NDC depth projection matrix', () => {
     const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 20);
     const mat = new Float32Array(16);
@@ -299,12 +112,20 @@ describe('@splat-tools/play — lazy mode manager, teardown & command bus', () =
     expect(projectZ(-1.0)).toBeLessThan(1);
   });
 
-  it('keeps ui.ts lazy-loaded and all custom WGSL shaders free of Safari CAS atomics', () => {
-    // ui.ts must never statically import mode implementations
-    expect(uiSourceRaw).not.toMatch(/from\s+['"]\.\/modes\//);
-    expect(uiSourceRaw).toContain("import('./modes/stageMode')");
-    expect(uiSourceRaw).toContain("import('./modes/cloth/clothMode')");
-    expect(uiSourceRaw).toContain("import('./modes/tet/tetMode')");
+  it('puts the middle of the picture in the middle of what the panel leaves free', () => {
+    const cam = new THREE.PerspectiveCamera(45, 2, 0.1, 20);
+    cam.setViewOffset(1000, 500, 170, 0, 1000, 500);
+    const mat = new Float32Array(16);
+    buildWebGPUPerspectiveMatrix(cam, mat, 0);
+    // Straight ahead lands 170 of 1000 pixels left of the middle.
+    expect(-mat[8]).toBeCloseTo(-0.34, 5);
+  });
+
+  it('loads its modes only when they open, and keeps WGSL free of what Safari lacks', () => {
+    for (const source of [pageSource, clothSource, squishSource]) expect(source).not.toMatch(/^import (?!type).*from ['"]\.\/modes\//m);
+    expect(clothSource).toContain("import('./modes/dropMode')");
+    expect(clothSource).toContain("import('./modes/cloth/clothMode')");
+    expect(squishSource).toContain("import('./modes/tet/tetMode')");
 
     for (const wgsl of [
       bindSplatsWgslRaw,

@@ -47,4 +47,3 @@ export interface TetMaterialPresetSpec {
 export type TetProceduralSplatId = 'gummy-bear' | 'jelly-torus' | 'marbled-orb' | 'layered-cube';
 
 /** Everything the object buttons offer: two scans from the demo folder, and the drawn shapes. */
-export type TetObjectId = 'teddy-bear' | 'sr-22' | TetProceduralSplatId;

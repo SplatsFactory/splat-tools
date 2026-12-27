@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { FramePerf, PerfSeries, isPerfRequested } from './framePerf';
-import { createPlayCommandRegistry } from './playCommands';
+import { FramePerf, PerfSeries } from './framePerf';
+import { perfCommands, type PerfSource } from './perfCommands';
 
 describe('PerfSeries', () => {
   it('reports avg, median, p95 and max over the window', () => {
@@ -63,82 +63,27 @@ describe('FramePerf', () => {
   });
 });
 
-describe('isPerfRequested', () => {
-  it('is on only for ?perf=1', () => {
-    expect(isPerfRequested('?perf=1')).toBe(true);
-    expect(isPerfRequested('?mode=cloth&perf=1')).toBe(true);
-    expect(isPerfRequested('?perf=0')).toBe(false);
-    expect(isPerfRequested('')).toBe(false);
-  });
-});
-
-describe('play timing commands', () => {
-  const baseCtx = {
-    getModeId: () => 'cloth' as const,
-    getActiveController: () => null,
-    switchMode: async () => null,
-    getRuntimeMeta: () => ({
-      safariShimActive: false,
-      weightsSource: null,
-      weightsPrecision: null,
-      backendKind: 'webgpu' as const
-    })
-  };
-
-  it('reports timings with mode and backend, and forwards reset, readout and auto-orbit', async () => {
+describe('timing commands', () => {
+  it('reports the times with what they were measured on, and turns the camera', () => {
     const perf = new FramePerf();
     perf.frame(0);
     perf.frame(10);
     perf.add('gpuSort', 3);
-    let readout = false;
-    const orbit = { enabled: false, speed: 2 };
-    const registry = createPlayCommandRegistry({
-      ...baseCtx,
-      getPerf: () => ({
-        readout,
-        gpuPassTimings: true,
-        gpuDrawTimings: true,
-        msaaSamples: 0,
-        ...perf.snapshot()
-      }),
-      resetPerf: () => perf.reset(),
-      setPerfReadout: (enabled) => (readout = enabled),
-      setAutoOrbit: (enabled, speed) => {
-        orbit.enabled = enabled;
-        if (speed !== undefined) orbit.speed = speed;
-        return { ...orbit };
-      }
-    });
-
-    expect(await registry.run('getPerf')).toMatchObject({
-      ok: true,
-      mode: 'cloth',
+    const orbit = { autoRotate: false, autoRotateSpeed: 2 };
+    const renderer = { samples: 0, backend: { isWebGPUBackend: true, trackTimestamp: true } };
+    const { getPerf, resetPerf, setAutoOrbit } = perfCommands(() => ({ perf, renderer, orbit, splatCount: 7, timesPasses: true }) as unknown as PerfSource);
+    expect(getPerf.run({})).toMatchObject({
       backendKind: 'webgpu',
-      splatCount: null,
+      splatCount: 7,
       gpuPassTimings: true,
+      gpuDrawTimings: true,
       frames: 1,
       ms: { frame: { avg: 10 }, gpuSort: { avg: 3 } }
     });
-    expect(await registry.run('setPerfReadout', { enabled: true })).toEqual({ ok: true, readout: true });
-    expect(await registry.run('setAutoOrbit', { enabled: true, speed: 6 })).toEqual({
-      ok: true,
-      enabled: true,
-      speed: 6
-    });
-    expect(await registry.run('setAutoOrbit', { enabled: false })).toEqual({
-      ok: true,
-      enabled: false,
-      speed: 6
-    });
-    expect(await registry.run('resetPerf')).toEqual({ ok: true });
-    expect(await registry.run('getPerf')).toMatchObject({ frames: 0, ms: {} });
-  });
-
-  it('answers cleanly when the host provides no timings', async () => {
-    const registry = createPlayCommandRegistry(baseCtx);
-    expect(await registry.run('getPerf')).toMatchObject({ ok: false });
-    expect(await registry.run('resetPerf')).toEqual({ ok: false });
-    expect(await registry.run('setPerfReadout', { enabled: true })).toMatchObject({ ok: false });
-    expect(await registry.run('setAutoOrbit', { enabled: true })).toMatchObject({ ok: false });
+    setAutoOrbit.run({ enabled: true, speed: 6 });
+    setAutoOrbit.run({ enabled: false });
+    expect(orbit).toEqual({ autoRotate: false, autoRotateSpeed: 6 });
+    resetPerf.run({});
+    expect(getPerf.run({})).toMatchObject({ frames: 0, ms: {} });
   });
 });

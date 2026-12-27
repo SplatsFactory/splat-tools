@@ -26,6 +26,8 @@ export interface GaussianSplatScene {
   /** Opacities in [0..1] (length = count). */
   readonly opacities: Float32Array;
   readonly bounds: SplatBounds;
+  /** The sky it was given. Kept apart, since it is no part of the place: nothing lands on it, and it says nothing about the size. */
+  readonly sky?: GaussianSplatScene;
 }
 
 /**

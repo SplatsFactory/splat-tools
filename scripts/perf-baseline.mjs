@@ -1,21 +1,21 @@
 #!/usr/bin/env node
-// Records frame, sort and GPU pass timings for the splat renderers in /play and /flight.
+// Records frame, sort and GPU pass timings of the pages that draw a splat.
 //
 //   node scripts/perf-baseline.mjs <origin> [--scan <file.ply>] [--seconds 10] [--out <file.json>]
 //                                  [--headed] [--capped] [--only <case,case>] [--aa <0|1>]
 //                                  [--dpr <n>]
 //
 // <origin> is a served build (see "Safari replay" in AGENTS.md), e.g. http://127.0.0.1:8787.
-// --scan adds a large-scan run of Stage, Water and /flight. The file is read locally by the page
-// and never leaves this machine; its name is not written to the output.
+// --scan adds a run of Collision, Water and Camera with a large splat. The page reads the file locally
+// and it never leaves this machine; its name is not written to the output.
 // --aa forces antialiasing off or on (the page's ?aa= switch); without it each page decides.
 // --dpr sets device pixels per CSS pixel (default 2).
 // Needs Playwright, which is not a dependency of this repo: install it anywhere and point
 // PLAYWRIGHT_MODULE at its entry file, or run with it resolvable as "playwright".
 //
-// Every case opens the page with ?perf=1 and reads the tool's getPerf command.
-// The camera moves in every case so static splats re-sort every frame: Stage, Cloth, Squish and Water
-// auto-orbit at 0.6° per frame, /flight flies its default path in ride-camera view.
+// Every case opens the page with ?perf=1 and reads its getPerf command.
+// The camera moves in every case so still splats are sorted again every frame: Camera flies its
+// first path, the other pages orbit at 0.6° per frame.
 
 import { writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
@@ -89,20 +89,20 @@ const waitForFrames = (page, tool, minFrames = 30, timeout = 120_000) =>
 
 async function loadScan(page, tool) {
   const before = (await run(page, tool, 'getPerf')).splatCount;
-  await page.locator('[data-open-splat]').setInputFiles(scanPath);
+  await page.locator('#splat-file').setInputFiles(scanPath);
   await waitFor(page, tool, (perf) => typeof perf.splatCount === 'number' && perf.splatCount !== before, 600_000);
 }
 
 const cases = [
-  { id: 'stage-sr22', label: 'Stage · SR-22', tool: 'play', path: '/play?mode=stage&perf=1', orbit: true },
-  { id: 'stage-scan', label: 'Stage · large scan', tool: 'play', path: '/play?mode=stage&perf=1', orbit: true, scan: true },
-  { id: 'cloth', label: 'Cloth · default', tool: 'play', path: '/play?mode=cloth&perf=1', orbit: true },
-  { id: 'squish', label: 'Squish · default', tool: 'play', path: '/play?mode=tet&perf=1', orbit: true },
+  { id: 'collision-sr22', label: 'Collision · SR-22', tool: 'collision', path: '/collision?scene=sr22&perf=1', orbit: true },
+  { id: 'collision-scan', label: 'Collision · large splat', tool: 'collision', path: '/collision?scene=sr22&perf=1', orbit: true, scan: true },
+  { id: 'cloth', label: 'Cloth · SR-22', tool: 'cloth', path: '/cloth?scene=sr22&perf=1', orbit: true },
+  { id: 'squish', label: 'Squish · Teddy Bear', tool: 'squish', path: '/squish?scene=bear&perf=1', orbit: true },
   // The first fill pours for ten seconds, which takes extra substeps. Measure after it.
-  { id: 'water-sr22', label: 'Water · SR-22', tool: 'play', path: '/play?mode=water&perf=1', orbit: true, settle: 12 },
-  { id: 'water-scan', label: 'Water · large scan', tool: 'play', path: '/play?mode=water&perf=1', orbit: true, scan: true, settle: 14 },
-  { id: 'flight-sr22', label: 'Flight · SR-22', tool: 'flight', path: '/flight?perf=1' },
-  { id: 'flight-scan', label: 'Flight · large scan', tool: 'flight', path: '/flight?perf=1', scan: true }
+  { id: 'water-sr22', label: 'Water · SR-22', tool: 'water', path: '/water?scene=sr22&perf=1', orbit: true, settle: 12 },
+  { id: 'water-scan', label: 'Water · large splat', tool: 'water', path: '/water?scene=sr22&perf=1', orbit: true, scan: true, settle: 14 },
+  { id: 'camera-sr22', label: 'Camera · SR-22', tool: 'camera', path: '/camera?scene=sr22&perf=1' },
+  { id: 'camera-scan', label: 'Camera · large splat', tool: 'camera', path: '/camera?scene=sr22&perf=1', scan: true }
 ].filter((c) => (!c.scan || scanPath) && (!only || only.includes(c.id)));
 
 const results = [];
@@ -117,7 +117,7 @@ for (const c of cases) {
       await loadScan(page, c.tool);
       await waitForFrames(page, c.tool, 5, 300_000);
     }
-    if (c.orbit) await run(page, 'play', 'setAutoOrbit', { enabled: true, speed: 6 });
+    if (c.orbit) await run(page, c.tool, 'setAutoOrbit', { enabled: true, speed: 6 });
     await sleep((c.settle ?? 3) * 1000);
     await run(page, c.tool, 'resetPerf');
     await sleep(seconds * 1000);

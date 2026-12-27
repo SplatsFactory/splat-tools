@@ -1,4 +1,4 @@
-"""Replay against an isolated Safari automation tab. Does not change Safari settings."""
+"""Goes through the pages in an isolated Safari automation tab. Does not change Safari settings."""
 import json
 import subprocess
 import sys
@@ -52,73 +52,90 @@ def wait_for(expression, timeout=28):
     raise RuntimeError(expression + ': ' + js('return document.body.innerText.slice(-300)'))
 
 
-def click(label):
-    button = "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()===" + json.dumps(label) + "&&!b.disabled&&b.getClientRects().length)"
-    # A narrow automation window gets the phone layout, which starts with the controls folded away.
-    js("const t=document.querySelector('.play-shell.mobile-hud-collapsed [data-action=toggle-hud]');"
-       "if(t&&t.getClientRects().length)t.click()")
+def click(label, within='.ui-stage'):
+    button = ("Array.from(document.querySelectorAll(" + json.dumps(within + ' button') + ")).find(b=>b.textContent.trim()==="
+              + json.dumps(label) + "&&!b.disabled&&b.getClientRects().length)")
     wait_for(button)
     js(button + '.click()')
 
 
-def checkpoint(label):
-    print(label, js("return document.body.innerText.split('\\n').slice(-1)[0]"), flush=True)
+def run(tool, command, **args):
+    """Runs one of the page's own commands and waits for its answer."""
+    js("window.answer=null;Promise.resolve().then(()=>window.splatTools." + tool + ".run(" + json.dumps(command) + "," + json.dumps(args)
+       + ")).then(v=>window.answer={ok:v??null},e=>window.answer={wrong:String(e)})")
+    wait_for('window.answer')
+    answer = json.loads(js('return JSON.stringify(window.answer)'))
+    if 'wrong' in answer:
+        raise RuntimeError(command + ': ' + answer['wrong'])
+    return answer['ok']
+
+
+def drawn(tool):
+    """Waits until the page draws, and stops if it says that something is wrong."""
+    wait_for("window.splatTools?." + tool + " && document.querySelector('.ui-stage canvas')")
+    deadline = time.monotonic() + 28
+    while True:
+        try:
+            if run(tool, 'getPerf').get('frames', 0) >= 10:
+                break
+            problem = 'draws nothing. Is the display awake?'
+        except RuntimeError as error:  # The splat is still loading.
+            problem = str(error)
+        if time.monotonic() > deadline:
+            raise RuntimeError(tool + ' ' + problem)
+        time.sleep(.3)
+    wrong = js("return Array.from(document.querySelectorAll('[role=alert]')).map(e=>e.textContent).join('')")
+    if wrong:
+        raise RuntimeError(tool + ': ' + wrong)
+    print(tool, flush=True)
+
+
+def go(page):
+    js("document.querySelector('.hub-nav [data-route=" + page + "]').click()")
+    drawn(page)
 
 
 handle = None
 try:
     rpc('initialize', dict(protocolVersion='2025-06-18', capabilities={},
-                           clientInfo=dict(name='Play smoke', version='1')))
+                           clientInfo=dict(name='Splat Tools check', version='1')))
     rpc('notifications/initialized', {}, True)
-    handle = call('create_tab', url=origin+'/play')['handle']
-    wait_for("document.body.innerText.includes('120k splats') && /[1-9]\\d* fps/i.test(document.body.innerText)")
-    checkpoint('Stage')
-    js('window.playBlocked = []; document.addEventListener("securitypolicyviolation", e=>window.playBlocked.push(e.violatedDirective))')
-    click('Drop Silk')
-    wait_for("document.body.innerText.includes('5 bodies')")
-    checkpoint('Silk')
-    if '--stage-only' not in sys.argv:
-        for name, action in [('Cloth', 'Curtain'), ('Squish', 'Rubber'), ('Water', 'Atelier'), ('Stage', 'Shell Wire')]:
-            click(name)
-            click(action)
-            time.sleep(1.5)
-            wait_for("/[1-9]\\d* fps/i.test(document.body.innerText)")
-            checkpoint(name)
-            if name == 'Squish':
-                # The real scans, not the drawn shape that stands in when a file is missing.
-                wait_for("/Teddy Bear · 1\\d\\d[.\\d]*k splats/.test(document.body.innerText)")
-                click('SR-22')
-                wait_for("/Squish · SR-22 · [\\d.]+k splats/.test(document.body.innerText)")
-                checkpoint('Squish SR-22')
-                click('Teddy Bear')
-                wait_for("/Teddy Bear · /.test(document.body.innerText)")
-                click('Bounce')
-            if name == 'Cloth':
-                click('Gust')
-            if name == 'Water':
-                click('Beach Ball')
-                wait_for("document.body.innerText.includes('1 ball ')")
-            if '--pictures' in sys.argv:
-                rpc('tools/call',dict(name='screenshot',arguments={'savePath':'/tmp/nedo-'+name+'.png'}))
-        js("document.querySelector('[data-route=physics]').click()")
-        wait_for("document.body.innerText.includes('triangles')")
+    # The Atelier Room is made on the spot, so this works without the hosted splats.
+    handle = call('create_tab', url=origin+'/cloth?scene=atelier')['handle']
+    wait_for("document.querySelector('.hub-bar')")
+    js('window.blocked = []; document.addEventListener("securitypolicyviolation", e=>window.blocked.push(e.violatedDirective))')
+    drawn('cloth')
+    click('Silk')
+    if '--cloth-only' not in sys.argv:
+        go('collision')
         click('Box')
         click('Undo')
         click('Redo')
-        click('Save to Tray')
-        wait_for("document.querySelector('[data-tray-count]').textContent==='1'")
-        js("document.querySelector('[data-route=play]').click()")
-        wait_for("document.body.innerText.includes('120k splats')")
-        click('Tray Colliders')
-        wait_for("document.body.innerText.includes('3 colliders')")
-        checkpoint('Tray')
-        js("document.querySelector('[data-route=flight]').click()")
-        wait_for("document.body.innerText.includes('120k splats')")
-        js("document.querySelector('[data-use-tray-colliders]').click()")
-        wait_for("document.body.innerText.includes('3 colliders')")
-        print('Flight: 3 colliders')
-        if js('return window.playBlocked'):
-            raise RuntimeError('CSP violation')
+        click('Drop Ball')
+        go('camera')
+        click('Figure-8')
+        go('water')
+        click('Beach Ball')
+        click('Edit Water')
+        click('Run Water')
+        go('sky')
+        go('cloth')
+        splat = run('hub', 'getState')['splat']
+        if splat['shapes'] != 1 or not splat['path']:
+            raise RuntimeError('Work was lost between pages: ' + json.dumps(splat))
+        for what in ('Splat', 'Collision', 'Camera Path'):
+            print('Saves', run('hub', 'save', what=what, download=False)['name'], flush=True)
+        # The real splats, not the drawn shape that stands in when a file is missing.
+        for example in ('bear', 'sr22'):
+            run('hub', 'openExample', id=example)
+            if example == 'bear':
+                run('hub', 'go', page='squish')
+            drawn('squish')
+            if run('squish', 'getPerf')['splatCount'] < 10000:
+                raise RuntimeError(example + ' did not load')
+            click('Bounce')
+        if js('return window.blocked.length'):
+            raise RuntimeError('CSP violation: ' + js('return window.blocked.join()'))
     errors = [m['text'][:180] for m in call('browser_console_messages', limit=100) if m['level']=='error']
     if errors:
         raise RuntimeError(errors[:4])

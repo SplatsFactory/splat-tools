@@ -1,4 +1,5 @@
-import type { Bounds3, Sim3Transform, Vec3 } from '@splat-tools/contracts';
+import type { Bounds3, Quat4, Sim3Transform, Vec3 } from '@splat-tools/contracts';
+import { turnPoint } from './level';
 import {
   applySim3,
   mat3ToQuaternion,
@@ -385,11 +386,11 @@ function buildCanonicalPropertyList(shDegree: ShDegree, includeNormals: boolean)
   return props;
 }
 
-function encodePlyHeader(vertexCount: number, properties: readonly string[], comment: string): Uint8Array {
+function encodePlyHeader(vertexCount: number, properties: readonly string[], ...comments: string[]): Uint8Array {
   const lines = [
     'ply',
     'format binary_little_endian 1.0',
-    `comment ${comment}`,
+    ...comments.map(comment => `comment ${comment}`),
     `element vertex ${vertexCount}`,
     ...properties.map(name => `property float ${name}`),
     'end_header'
@@ -605,4 +606,19 @@ export async function collectMergedPlyBytes(
     offset += chunk.byteLength;
   }
   return output;
+}
+
+/** The same PLY file, turned about its origin with its view-dependent colors. */
+export async function* streamTurnedPlyChunks(source: ByteSource, turn: Quat4): AsyncGenerator<Uint8Array> {
+  const header = await readPlyHeader(source);
+  requireFloat32BinaryPly(header, source.size);
+  const [x, y, z] = [turnPoint(turn, [1, 0, 0]), turnPoint(turn, [0, 1, 0]), turnPoint(turn, [0, 0, 1])];
+  const transform: Sim3Transform = {
+    scale: 1,
+    rotation: [[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]],
+    translation: [0, 0, 0]
+  };
+  yield encodePlyHeader(header.vertexCount, header.properties, 'turned in Splat Tools', ...header.comments);
+  for await (const chunk of streamPlyVertexChunks(source, header))
+    yield projectChunkToSchema(chunk, header, header.properties, transform, true, header.shDegree);
 }

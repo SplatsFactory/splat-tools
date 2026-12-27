@@ -1,0 +1,28 @@
+.cam-map {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border: 1px solid var(--b);
+  border-radius: 9px;
+  touch-action: none;
+}
+.cam-time {
+  flex: 1;
+  min-width: 60px;
+  margin: 0 8px;
+}
+.cam-clock {
+  min-width: 104px;
+  font: 500 12.5px/1 var(--mo);
+  color: #cbd5e1;
+  text-align: right;
+  white-space: nowrap;
+  margin-right: 8px;
+}
+
+/* No room for the clock next to the timeline. */
+@media (max-width: 480px) {
+  .cam-clock {
+    display: none;
+  }
+}

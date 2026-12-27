@@ -1,15 +1,14 @@
 /*
- * @splat-tools/ui — shared tool chrome.
- * Loaded lazily with the first tool route (or the File Tray panel); never part of the hub entry.
+ * @splat-tools/ui — what the pages and the hub's menus look like.
+ * Loaded lazily with the first page or menu; never part of the hub entry.
  *
- *   .ui            scope for shared controls (every tool root and hub popover)
- *   .ui-stage      full-bleed tool root; chrome floats over the view
- *   .ui-view       the 3D/2D viewport, edge to edge
- *   .ui-hud        floating top row of .ui-group control capsules
- *   .ui-rail       floating right-hand panel (stacks under the view on phones)
- *   .ui-readout    bottom-left mono status chip
+ *   .ui            scope for shared controls (every page and menu)
+ *   .ui-stage      full-bleed page; everything else floats over the view
+ *   .ui-view       the 3D/2D view, edge to edge
+ *   .ui-rail       the settings, in one panel at the right (under the view on phones)
+ *   .ui-foot       bottom left: a status chip, and .ui-bar with Pause and Reset
+ *   .ui-hud        Merge only: floating top row of .ui-group control capsules
  *   .glass         the one floating surface
- *   .tray-io       marks any control that pulls from or pushes to the File Tray
  */
 
 .glass {
@@ -43,6 +42,14 @@
   height: 100%;
   touch-action: none;
   outline: none;
+}
+/* Level lines to straighten a splat by. */
+.ui-view.leveling::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(#ffffff73 0 1px, transparent 1px 12.5%);
 }
 /* Split-view tools keep the view clear of the rail instead of running under it. */
 .ui-stage.rail-docked > .ui-view {
@@ -85,12 +92,40 @@
   width: var(--rail);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   padding: 12px;
   border-radius: 14px;
   overflow: hidden auto;
   scrollbar-width: thin;
   scrollbar-color: #94a3b840 transparent;
+}
+.ui-rail section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--b);
+}
+/* Controls that come and go together. */
+.ui-rail section > div:not([class], [hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+/* Groups of sections that do. */
+.ui-rail div:has(> section) {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ui-rail > :first-child,
+.ui-rail > div:first-child > :first-child,
+.ui-rail > [data-for] > :first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.ui-rail [hidden] {
+  display: none;
 }
 .ui-rail hr {
   width: 100%;
@@ -129,22 +164,52 @@
   color: #fda4af;
 }
 
-/* Readout */
-.ui-readout {
+/* Bottom bar: Pause and Reset, and what the page is doing. */
+.ui-foot {
   position: absolute;
   left: 12px;
   bottom: 12px;
   z-index: 5;
   max-width: calc(100% - 24px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
+}
+.ui-stage.has-rail .ui-foot {
+  max-width: calc(100% - var(--rail) - 36px);
+}
+.ui-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 6px;
+  border-radius: 12px;
+  pointer-events: auto;
+}
+.ui-bar > [hidden] {
+  display: none;
+}
+/* A bar with a timeline runs up to the panel. */
+.ui-foot.wide {
+  width: 100%;
+}
+.ui-foot.wide > .ui-bar {
+  width: 100%;
+}
+.ui-chip {
+  max-width: 100%;
   padding: 6px 10px;
   border-radius: 8px;
-  font: 500 11.5px/1.35 var(--mo);
+  font: 500 12px/1.35 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
   color: #cbd5e1;
-  pointer-events: none;
   overflow-wrap: anywhere;
 }
-.ui-stage.has-rail .ui-readout {
-  max-width: calc(100% - var(--rail) - 36px);
+.ui-chip:empty {
+  display: none;
 }
 
 /* Controls */
@@ -181,15 +246,19 @@
 :where(.ui) button.active,
 :where(.ui) button[aria-pressed='true'],
 :where(.ui) .btn.active {
-  background: #38bdf82b;
-  border-color: #38bdf88c;
-  color: #e0f2fe;
+  background: #0284c7;
+  border-color: #0ea5e9;
+  color: #fff;
 }
 :where(.ui) button.primary,
 :where(.ui) .btn.primary {
   background: #0284c7;
-  border-color: var(--ac);
+  border-color: #0ea5e9;
   color: #fff;
+}
+:where(.ui) button[aria-pressed='true']:hover:not(:disabled),
+:where(.ui) button.primary:hover:not(:disabled) {
+  background: #0369a1;
 }
 :where(.ui) button.warn,
 :where(.ui) button.rec {
@@ -262,16 +331,21 @@
   width: 100%;
   margin: 0;
 }
-
-/* File Tray handoff marker: one glyph, one colour, everywhere. */
-.tray-io::before {
-  content: '';
-  flex: none;
-  width: 10px;
-  height: 6px;
-  border: 1.5px solid var(--tray);
-  border-top: 0;
-  border-radius: 0 0 3px 3px;
+/* Name, slider and value on one line. */
+.ui-lines {
+  display: grid;
+  gap: 12px;
+}
+.ui-lines .ui-slider {
+  grid-template-columns: 60px 1fr 52px;
+  align-items: center;
+}
+.ui-lines .ui-slider input {
+  grid-area: 1 / 2;
+}
+.ui-lines .ui-slider output {
+  grid-area: 1 / 3;
+  text-align: right;
 }
 
 /* Status block used by non-viewport panels. */
@@ -291,12 +365,6 @@
     left: 8px;
     right: 8px;
     gap: 6px;
-  }
-  .ui-readout {
-    left: 8px;
-    bottom: 8px;
-    max-width: calc(100% - 16px);
-    font-size: 11px;
   }
   /* Rail tools: the HUD becomes one swipeable row so it never buries the viewport. */
   .ui-stage.has-rail .ui-hud {
@@ -320,14 +388,20 @@
     height: 56dvh;
     min-height: 320px;
   }
-  .ui-stage.has-rail .ui-hud,
-  .ui-stage.has-rail .ui-readout {
+  .ui-stage.has-rail .ui-hud {
     right: 8px;
     max-width: calc(100% - 16px);
   }
-  .ui-stage.has-rail .ui-readout {
+  .ui-foot,
+  .ui-stage.has-rail .ui-foot {
+    left: 8px;
+    top: 56dvh;
     bottom: auto;
-    top: calc(56dvh - 40px);
+    max-width: calc(100% - 16px);
+    translate: 0 calc(-100% - 8px);
+  }
+  .ui-foot.wide {
+    width: calc(100% - 16px);
   }
   .ui-rail {
     position: static;

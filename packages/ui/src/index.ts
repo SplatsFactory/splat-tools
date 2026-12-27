@@ -1,5 +1,9 @@
 import './chrome.css';
 
+export * from './commands';
+export * from './frame';
+export type * from './host';
+
 /**
  * Horizontal pixels of a full-bleed `.ui-view` that the floating `.ui-rail` covers.
  * Returns 0 when the rail is stacked under the view (phones) or absent.

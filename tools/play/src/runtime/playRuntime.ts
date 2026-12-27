@@ -6,7 +6,8 @@ import { getWebGPUDevice } from 'nedo-web-sim/three';
 import { loadSameOriginNedoWeights, type ResolvedWeightsAsset } from '../stage/nedoWeights';
 import { patchSafariAtomicCasIfNeeded } from '../stage/safariWebGpuPatch';
 import { selectAntialias } from './antialias';
-import { FramePerf, isPerfRequested } from './framePerf';
+import { wantsPerf } from '@splat-tools/ui';
+import { FramePerf } from './framePerf';
 import { GpuPassTimer, SPLAT_PASS_SLOTS, type SplatPassSlot } from './gpuPassTimer';
 
 export { loadSameOriginNedoWeights, type ResolvedWeightsAsset } from '../stage/nedoWeights';
@@ -163,8 +164,10 @@ export function buildWebGPUPerspectiveMatrix(
   out[offset + 6] = 0;
   out[offset + 7] = 0;
 
-  out[offset + 8] = 0;
-  out[offset + 9] = 0;
+  // Off to the side when a panel covers part of the view.
+  const { view } = camera;
+  out[offset + 8] = view?.enabled ? (2 * view.offsetX) / view.fullWidth : 0;
+  out[offset + 9] = view?.enabled ? (-2 * view.offsetY) / view.fullHeight : 0;
   out[offset + 10] = far * nf;
   out[offset + 11] = -1;
 
@@ -197,14 +200,10 @@ export class PlayRuntime {
   readonly lightsGroup: THREE.Group;
   readonly safariShimActive: boolean;
   readonly weightsAsset: ResolvedWeightsAsset;
-  /** Frame, sort and GPU pass timings; always collected, shown when `perfReadout` is on. */
+  /** Frame, sort and GPU pass timings; always collected, shown with `?perf=1`. */
   readonly perf = new FramePerf();
   /** Compute pass timer; present only on WebGPU with `?perf=1` and `timestamp-query` support. */
   readonly gpuTimer: GpuPassTimer<SplatPassSlot> | null;
-  /** True when the renderer times its own passes (`gpuDraw`). */
-  readonly tracksGpuDraw: boolean;
-  /** Whether the status line shows the timing readout. */
-  perfReadout: boolean;
 
   private readonly ownsDevice: boolean;
   private readonly onWebGlContextLost: ((ev: Event) => void) | null;
@@ -241,13 +240,10 @@ export class PlayRuntime {
     this.safariShimActive = params.safariShimActive;
     this.weightsAsset = params.weightsAsset;
     this.onWebGlContextLost = params.onWebGlContextLost;
-    this.perfReadout = params.perfRequested;
     this.gpuTimer =
       params.perfRequested && params.device
         ? GpuPassTimer.create(params.device, SPLAT_PASS_SLOTS)
         : null;
-    this.tracksGpuDraw =
-      (params.renderer.backend as unknown as { trackTimestamp?: boolean }).trackTimestamp === true;
   }
 
   static async create(
@@ -261,7 +257,7 @@ export class PlayRuntime {
     const search = typeof window !== 'undefined' ? window.location.search : '';
     const params = new URLSearchParams(search);
     const gpuProfile = detectPlayGpuProfile(undefined, search);
-    const perfRequested = isPerfRequested(search);
+    const perfRequested = wantsPerf();
     const isMobile = gpuProfile === 'mobile';
     const forceWebGL = options?.forceWebGL === true || params.get('backend')?.toLowerCase() === 'webgl';
     const rawPrecision = params.get('precision')?.toLowerCase();
@@ -525,11 +521,14 @@ export class PlayRuntime {
     return Math.max(1, (this.canvas.clientHeight || 320) * this.renderer.getPixelRatio());
   }
 
-  resize(width: number, height: number): void {
+  /** `covered` is how much of the right side is under a panel. The middle of the scene goes in the middle of the rest. */
+  resize(width: number, height: number, covered = 0): void {
     if (this.disposed) return;
     const w = Math.max(320, width);
     const h = Math.max(320, height);
     this.camera.aspect = w / h;
+    if (covered) this.camera.setViewOffset(w, h, covered / 2, 0, w, h);
+    else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
   }

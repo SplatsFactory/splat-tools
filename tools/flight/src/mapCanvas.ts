@@ -28,7 +28,9 @@ export class FlightMapCanvas {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly cb: FlightMapCallbacks;
 
-  private worldExtent = 7.5; // half-extent in meters ([-7.5, +7.5] XZ)
+  /** Middle of the map, and how far it reaches from there. */
+  private center: Vec2 = [0, 0];
+  private worldExtent = 7.5;
   private footprintCanvas: HTMLCanvasElement | null = null;
   private state: FlightMapState | null = null;
 
@@ -49,26 +51,16 @@ export class FlightMapCanvas {
     this.canvas.addEventListener('contextmenu', this.onContextMenu);
   }
 
-  /** Pre-renders an orthographic XZ splat density map onto an offscreen canvas for instant 60fps redraws. */
-  public setSplatFootprint(scene: GaussianSplatScene): void {
-    const size = 420;
+  /** Draws the splat from above, once. `low` is how high the ground reaches, which is drawn fainter. */
+  public setSplatFootprint(scene: GaussianSplatScene, center: Vec2, extent: number, low: number): void {
+    this.center = center;
+    this.worldExtent = extent;
+    const { width: size } = this.canvas;
     const off = document.createElement('canvas');
     off.width = size;
     off.height = size;
     const octx = off.getContext('2d')!;
-    octx.clearRect(0, 0, size, size);
-
-    // Estimate nice world extent from foreground splats (y > 0.12)
-    let maxR = 4.5;
     const { count, positions, colors, opacities } = scene;
-    for (let i = 0; i < count; i += 4) {
-      if (opacities[i] < 0.25) continue;
-      const y = positions[i * 3 + 1];
-      if (y < 0.12) continue;
-      const r = Math.hypot(positions[i * 3], positions[i * 3 + 2]);
-      if (r > maxR && r < 14) maxR = r;
-    }
-    this.worldExtent = Math.min(12, Math.max(5.5, maxR * 1.45));
 
     const invSpan = size / (this.worldExtent * 2);
     const step = Math.max(1, Math.floor(count / 45_000));
@@ -78,16 +70,16 @@ export class FlightMapCanvas {
       const x = positions[i * 3];
       const y = positions[i * 3 + 1];
       const z = positions[i * 3 + 2];
-      const px = (x + this.worldExtent) * invSpan;
-      const py = (z + this.worldExtent) * invSpan;
+      const px = (x - center[0] + extent) * invSpan;
+      const py = (z - center[1] + extent) * invSpan;
       if (px < 0 || px >= size || py < 0 || py >= size) continue;
 
       const r = Math.min(255, Math.round(colors[i * 3] * 255));
       const g = Math.min(255, Math.round(colors[i * 3 + 1] * 255));
       const b = Math.min(255, Math.round(colors[i * 3 + 2] * 255));
-      const elevated = y > 0.14;
+      const elevated = y > low;
       octx.fillStyle = `rgba(${r},${g},${b},${elevated ? 0.55 : 0.16})`;
-      const dot = elevated ? 2.2 : 1.4;
+      const dot = (elevated ? 2.2 : 1.4) * (size / 420);
       octx.fillRect(px - dot * 0.5, py - dot * 0.5, dot, dot);
     }
 
@@ -104,7 +96,7 @@ export class FlightMapCanvas {
     const w = this.canvas.width;
     const h = this.canvas.height;
     const scale = Math.min(w, h) / (this.worldExtent * 2);
-    return [w * 0.5 + x * scale, h * 0.5 + z * scale];
+    return [w * 0.5 + (x - this.center[0]) * scale, h * 0.5 + (z - this.center[1]) * scale];
   }
 
   private canvasToWorld(clientX: number, clientY: number): Vec2 {
@@ -113,8 +105,8 @@ export class FlightMapCanvas {
     const cy = ((clientY - rect.top) / rect.height) * this.canvas.height;
     const scale = Math.min(this.canvas.width, this.canvas.height) / (this.worldExtent * 2);
     return [
-      Number(((cx - this.canvas.width * 0.5) / scale).toFixed(3)),
-      Number(((cy - this.canvas.height * 0.5) / scale).toFixed(3))
+      Number((this.center[0] + (cx - this.canvas.width * 0.5) / scale).toPrecision(5)),
+      Number((this.center[1] + (cy - this.canvas.height * 0.5) / scale).toPrecision(5))
     ];
   }
 
@@ -178,7 +170,7 @@ export class FlightMapCanvas {
         bestEdge = i;
       }
     }
-    if (bestDist < 0.75) {
+    if (bestDist < this.worldExtent * 0.1) {
       const next = [...pts];
       next.splice(bestEdge + 1, 0, worldPt);
       this.cb.onPointsChange(next);
@@ -193,7 +185,7 @@ export class FlightMapCanvas {
     if (this.dragKind === 'stroke') {
       const pt = this.canvasToWorld(ev.clientX, ev.clientY);
       const prev = this.rawStroke[this.rawStroke.length - 1];
-      if (!prev || Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) >= 0.12) {
+      if (!prev || Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) >= this.worldExtent * 0.016) {
         this.rawStroke.push(pt);
         this.render();
       }
@@ -227,7 +219,7 @@ export class FlightMapCanvas {
     }
     if (this.dragKind === 'stroke' && this.state) {
       if (this.rawStroke.length >= 4) {
-        const simplified = this.state.simplifyStroke(this.rawStroke, 0.28, 20);
+        const simplified = this.state.simplifyStroke(this.rawStroke, this.worldExtent * 0.037, 20);
         if (simplified.length >= 3) {
           this.cb.onPointsChange(simplified);
         }
@@ -255,36 +247,22 @@ export class FlightMapCanvas {
     const h = this.canvas.height;
     ctx.clearRect(0, 0, w, h);
 
-    // Background & metric grid
+    // Background and grid
     ctx.fillStyle = '#070b13';
     ctx.fillRect(0, 0, w, h);
 
-    ctx.strokeStyle = 'rgba(148,163,184,0.11)';
     ctx.lineWidth = 1;
-    const stepM = 1;
-    const limit = Math.ceil(this.worldExtent);
-    for (let m = -limit; m <= limit; m += stepM) {
-      const [gx] = this.worldToCanvas(m, 0);
-      const [, gy] = this.worldToCanvas(0, m);
+    const cell = this.worldExtent / 7;
+    for (let m = -7; m <= 7; m++) {
+      const [gx, gy] = this.worldToCanvas(this.center[0] + m * cell, this.center[1] + m * cell);
+      ctx.strokeStyle = m ? 'rgba(148,163,184,0.11)' : 'rgba(148,163,184,0.22)';
       ctx.beginPath();
       ctx.moveTo(gx, 0);
       ctx.lineTo(gx, h);
-      ctx.stroke();
-      ctx.beginPath();
       ctx.moveTo(0, gy);
       ctx.lineTo(w, gy);
       ctx.stroke();
     }
-
-    // Center axes
-    const [cx, cy] = this.worldToCanvas(0, 0);
-    ctx.strokeStyle = 'rgba(148,163,184,0.22)';
-    ctx.beginPath();
-    ctx.moveTo(cx, 0);
-    ctx.lineTo(cx, h);
-    ctx.moveTo(0, cy);
-    ctx.lineTo(w, cy);
-    ctx.stroke();
 
     // Splat top-down footprint
     if (this.footprintCanvas) {
@@ -401,11 +379,6 @@ export class FlightMapCanvas {
       ctx.lineTo(tx, ty + 11);
       ctx.stroke();
     }
-
-    // Scale label
-    ctx.fillStyle = 'rgba(148,163,184,0.72)';
-    ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(`Top-Down XZ · ±${this.worldExtent.toFixed(1)}m`, 10, h - 10);
   }
 
   public dispose(): void {

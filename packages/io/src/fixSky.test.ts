@@ -15,9 +15,10 @@ import {
   quaternionFromPlusZToNormal,
   quaternionToMat3,
   mulMat3Vec3,
-  sampleFixSkyPreviewSplats,
+  findDroppedSplats,
   streamFixSkyPlyChunks,
   validateFixSkyPlyHeader,
+  withoutSky,
   writeFixSkyPlyToSink,
   type SyntheticSplatPoint
 } from './index';
@@ -232,6 +233,12 @@ describe('@splat-tools/io — Fix Sky schemas, byte-exact retention, pruning saf
     expect(baked.summary.reusedSourceSlices).toBe(true);
     const bakedBytes = new Uint8Array(await baked.blob.arrayBuffer());
     expect(bytesEqual(bakedBytes, bytes)).toBe(true);
+
+    // And back: without its sky it is the file it was.
+    const before = new File([sh3Ply as BlobPart], 'place.ply');
+    const after = await withoutSky(new File([baked.blob], 'place-sky.ply'));
+    expect(bytesEqual(new Uint8Array(await after.arrayBuffer()), sh3Ply)).toBe(true);
+    expect(await withoutSky(before)).toBe(before);
   });
 
   it('never prunes solely by distance, blueness, or elevation (protects distant opaque objects & ridges)', async () => {
@@ -501,9 +508,9 @@ describe('@splat-tools/io — Fix Sky schemas, byte-exact retention, pruning saf
       })()
     ).rejects.toThrow(/analysis context mismatch/i);
 
-    // 3. sampleFixSkyPreviewSplats must reject stale SH0 context against 340-vertex SH3 source
+    // 3. findDroppedSplats must reject stale SH0 context against 340-vertex SH3 source
     await expect(
-      sampleFixSkyPreviewSplats(byteSourceFromUint8Array(sh3Ply), staleSh0Ctx)
+      findDroppedSplats(byteSourceFromUint8Array(sh3Ply), staleSh0Ctx)
     ).rejects.toThrow(/analysis context mismatch/i);
 
     // 4. Config mismatch on the SAME source must also reject loudly
@@ -704,7 +711,7 @@ describe('@splat-tools/io — Fix Sky schemas, byte-exact retention, pruning saf
     }
     expect(mutated.byteLength).toBe(plyBytes.byteLength);
 
-    // bakeFixSkyBlob, streamFixSkyPlyChunks, and sampleFixSkyPreviewSplats must all reject loudly
+    // bakeFixSkyBlob, streamFixSkyPlyChunks, and findDroppedSplats must all reject loudly
     await expect(
       bakeFixSkyBlob(new Blob([mutated as BlobPart]), cfg, { analysisContext: ctxSmallChunks })
     ).rejects.toThrow(/payload does not match/i);
@@ -720,7 +727,7 @@ describe('@splat-tools/io — Fix Sky schemas, byte-exact retention, pruning saf
     ).rejects.toThrow(/payload does not match/i);
 
     await expect(
-      sampleFixSkyPreviewSplats(byteSourceFromUint8Array(mutated), ctxSmallChunks)
+      findDroppedSplats(byteSourceFromUint8Array(mutated), ctxSmallChunks)
     ).rejects.toThrow(/payload does not match/i);
   });
 
@@ -737,6 +744,10 @@ describe('@splat-tools/io — Fix Sky schemas, byte-exact retention, pruning saf
       const bake1 = await bakeFixSkyBlob(new Blob([plyBytes as BlobPart]), cfg);
       expect(bake1.summary.prunedVertexCount).toBe(2);
       expect(bake1.summary.retainedParentVertexCount).toBe(168);
+      const source = byteSourceFromUint8Array(plyBytes);
+      const dropped = await findDroppedSplats(source, await analyzeFixSky(source, cfg));
+      expect(dropped.length).toBe(170);
+      expect(dropped.reduce((n, d) => n + d, 0)).toBe(2);
       expect(bake1.summary.outputVertexCount).toBe(168 + 256);
       expect(bake1.summary.analysis.shellRadius).toBeCloseTo(62.285512, 5);
 

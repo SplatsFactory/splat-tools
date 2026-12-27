@@ -1,22 +1,25 @@
 # splat-tools (`tools.monroes.space`)
 
-Local-first browser tools for 3D Gaussian splats: thin ~20 KB hub shell + route-level lazy-loaded standalone tools (`/inspect`, `/merge`, `/sky`, `/physics`, `/flight`, `/play`) backed by shared pure-TypeScript packages.
+Browser tools for 3D Gaussian splats that keep files on your own computer. Open one splat, and every page works on it: Merge, Sky, Collision, Water, Cloth, Squish and Camera. The hub shell is about 18 KB; each page loads when you open it, on shared pure-TypeScript packages.
 
 See [docs/ARCHITECTURE_AND_UX_SPEC.md](docs/ARCHITECTURE_AND_UX_SPEC.md) for the full architecture, UX fixes over `splat-align-workbench` v1, `splat-flight` integration, and Cloudflare deploy/redirect plan.
 
 ## Workspace Layout
 
-- `packages/contracts` (`@splat-tools/contracts`): Typed schemas & validators for `alignment-session.json` v2, `flight.json` v1, and the Agent/WebMCP command contract. Zero DOM deps.
-- `packages/io` (`@splat-tools/io`): Streaming/chunked PLY reader/writer, Wigner-D SH rotation (`l=1..3`), Umeyama/Kabsch Sim3 solver, trimmed ICP refine, and SOG header inspector. Zero DOM deps.
-- `packages/viewer` (`@splat-tools/viewer`): Consistent PlayCanvas/headless viewer adapter contract + 2D XZ minimap projection.
-- `tools/merge` (`@splat-tools/merge`): `/merge` v2 — Align & Merge workbench (lazy-loaded).
-- `tools/flight` (`@splat-tools/flight`): `/flight` — draws and flies a camera path, and reads `.flight.json` (lazy-loaded).
-- `tools/flight-cli` (`@splat-tools/flight-cli`): Node CLI and local editors that check a flight and record it frame by frame to MP4/WebM. Not part of the website bundle. See its [README](tools/flight-cli/README.md).
-- `tools/inspect` (`@splat-tools/inspect`): `/inspect` — Zero-WebGL PLY/SOG header & SH inspector (lazy-loaded).
-- `tools/play`: WebGPU Stage, Cloth and Squish with a shared NeDO runtime. Squish makes a scan soft: open any `.ply` or `.splat` and it lifts the main object off its ground. Water floods a scan, fills the lake behind a scanned dam (`/play?mode=water&scene=sr22|dam|atelier`), or runs the water saved in Physics. Add `?perf=1` to `/play` or `/flight` for frame and sort timings, or `?aa=1` to force antialiasing on a high-density display.
-- `tools/physics`: Make a scan solid and give it real water, in three steps. **Solid** builds a collision shell, with patches and shapes added by hand, and straightens a scan that leans. **Water** finds a scanned lake from one click, then lets you correct its outline, spill edge, source and dry patches. **Try** runs the water and drops balls in it. Save to Tray, then pick Play or Flight under "Open in" in the Tray popover. Download the JSON to retain it after closing the page. `/colliders` still leads here.
-- `packages/ui` (`@splat-tools/ui`): Shared tool chrome (stage, HUD, rail, readout, File Tray marker). Loaded lazily; never imported by the hub entry.
-- `apps/hub` (`@splat-tools/hub`): Thin hub shell + shared in-memory File Tray + SPA router.
+- `apps/hub` (`@splat-tools/hub`): The top bar and the pages' addresses. Holds the open splat, its menu, Record and Save.
+- `packages/contracts` (`@splat-tools/contracts`): Schemas and validators for `alignment-session.json` v2, `flight.json` v1 and `colliders.json`, and the command contract for agents. No DOM.
+- `packages/io` (`@splat-tools/io`): Reads and writes PLY in chunks, turns splats with their spherical harmonics, solves alignments, bakes skies, builds collision shells and finds water. No DOM.
+- `packages/viewer` (`@splat-tools/viewer`): The PlayCanvas viewer that Merge uses, and its map from above.
+- `packages/ui` (`@splat-tools/ui`): What a page looks like (view, panel, bottom bar) and what it gets from the hub (`host.ts`). Loaded with the first page, never by the hub entry.
+- `tools/merge`: **Merge** lines up two splats of one place and makes them one.
+- `tools/sky`: **Sky** gives a splat a clean sky and removes floaters.
+- `tools/collision`: **Collision** builds a solid shell around a splat, with patches and shapes added by hand, and drops balls on it.
+- `tools/water`: **Water** runs real water in a splat. Edit Water finds a lake from one click, then lets you correct its outline, spill edge, source and dry patches.
+- `tools/play`: **Cloth** and **Squish**, and the WebGPU view that every page but Merge draws with. Squish lifts the main object off its ground and makes it soft.
+- `tools/flight`: **Camera** draws a camera path and flies it.
+- `tools/flight-cli`: Node CLI and local editors that check a camera path and record it frame by frame to MP4/WebM. Not part of the website. See its [README](tools/flight-cli/README.md).
+
+`?scene=dam|sr22|bear|atelier` on any page opens an example. `?perf=1` shows frame and sort timings, and `?aa=1` forces antialiasing on a high-density display. The old addresses `/physics`, `/colliders`, `/flight`, `/inspect` and `/play?mode=…` lead to the new pages.
 
 ## Commands
 
@@ -30,5 +33,5 @@ npm run dev
 
 ## Privacy & Analytics
 
-- Splat files and tool workflows stay 100% local in browser memory and are never uploaded.
+- Splat files stay in browser memory and are never uploaded. Save what you want to keep before you close the page.
 - Aggregate page-view analytics on `tools.monroes.space` use edge-injected Cloudflare Web Analytics under a minimally scoped CSP; no file names, file contents, URL secrets, or personal data are collected.
