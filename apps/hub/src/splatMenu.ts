@@ -91,13 +91,14 @@ export function mountSplatMenu(hub: Hub, opener: HTMLButtonElement, input: HTMLI
     return { target: to, eye: eye.map((v, k) => to[k] + v - target[k]) as Vec3 };
   }
 
-  /** Opens splats, and files made for the splat that is open. */
-  async function add(files: readonly File[]): Promise<void> {
+  /** Opens splats, and files made for the splat that is open. One that was `chosen` in the menu becomes the open splat. */
+  async function add(files: readonly File[], chosen = false): Promise<void> {
     try {
       const splats = files.filter((f) => /\.(ply|splat)$/i.test(f.name));
       const made = files.filter((f) => /\.json$/i.test(f.name));
       if (!splats.length && !made.length) throw new Error('Splat Tools opens .ply and .splat files.');
-      if (splats.length && !hub.page?.dropped?.(splats)) hub.open(splats[0]);
+      const mine = chosen && splats.length === 1;
+      if (splats.length && (mine || !hub.page?.dropped?.(splats))) hub.open(splats[0]);
       for (const file of made) await apply(file);
       toggle(false);
     } catch (error) {

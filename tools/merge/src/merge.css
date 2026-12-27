@@ -1,187 +1,204 @@
-/* /merge — only what the shared chrome (@splat-tools/ui) does not already provide. */
-.merge-stage {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1px;
-  background: var(--b);
+/* Merge: two views beside each other, and numbers on the spots that match. */
+.merge-side {
+  --half: calc((100% - var(--rail) - 24px) / 2);
+  right: auto;
+  width: var(--half);
 }
-
-.viewport-card {
-  position: relative;
-  min-width: 0;
-  background: #090d14;
+/* The second view goes on under the panel. */
+.merge-side[data-side='source'] {
+  left: var(--half);
+  right: 0;
+  width: auto;
+  border-left: 1px solid var(--b);
 }
-
-.viewport-card.full {
-  grid-column: 1 / -1;
+.merge-side > [hidden] {
+  display: none;
 }
-
-/* Armed / drop target: an inset ring, so the viewport itself does not move. */
-.viewport-card.armed-card::after,
-.viewport-card.drag-over::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  border: 2px solid var(--ac);
-  pointer-events: none;
-}
-
-.viewport-card.drag-over::after {
-  border-color: var(--ok);
-}
-
-.viewport-canvas-wrap {
-  position: absolute;
-  inset: 0;
-}
-
-.viewport-canvas-wrap canvas.gl-canvas {
-  display: block;
+.merge.together .merge-side[data-side='target'] {
   width: 100%;
-  height: 100%;
-  touch-action: none;
-  outline: none;
 }
-
-.viewport-canvas-wrap canvas.hud-canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
+.merge.together .merge-side[data-side='source'],
+.merge.together .merge-side > .ui-chip {
+  display: none;
 }
-
-.viewport-bar {
+.merge-side > .ui-chip {
   position: absolute;
+  top: 12px;
   left: 12px;
-  bottom: 12px;
-  z-index: 3;
   max-width: calc(100% - 24px);
 }
-
-.viewport-title {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 7px;
-  min-width: 0;
-  padding: 0 6px 0 8px;
-  font-size: 12px;
+.merge-side[data-side='source'] > .ui-chip {
+  max-width: calc(100% - var(--rail) - 48px);
 }
 
-.viewport-title .muted {
-  max-width: 34ch;
+/* Where a splat goes that isn't there yet. */
+.merge-open:not([hidden]) {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.merge-side[data-side='source'] > .merge-open {
+  right: calc(var(--rail) + 24px);
+}
+.merge-open > div {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  width: min(82%, 420px);
+  height: min(60%, 240px);
+  border: 1.5px dashed #94a3b859;
+  border-radius: 12px;
+}
+.merge-open small {
+  font: 12px/1.3 system-ui, sans-serif;
+  color: var(--mu);
+}
+@media (hover: none) {
+  .merge-open small {
+    display: none;
+  }
+}
+
+.merge-name {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
-  font: 11px var(--mo);
+  font: 500 13px/1.3 system-ui, sans-serif;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.viewport-badge {
-  font: 600 10px var(--mo);
-  letter-spacing: 0.04em;
-  color: var(--mu);
-}
-
-.viewport-badge.webgl {
-  color: var(--ac);
-}
-
-.minimap-canvas {
-  display: block;
-  width: 100%;
-  height: auto;
+/* A number in its color, in the list and on the splats. */
+.spot-row i,
+.spot-mark {
+  display: grid;
+  place-items: center;
   flex: none;
-  border-radius: 8px;
-  border: 1px solid var(--b);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--spot);
+  color: #fff;
+  font: 700 12px/1 system-ui, sans-serif;
+}
+.spot-marks {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.spot-mark {
+  position: absolute;
+  margin: -12px;
+  box-sizing: content-box;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 5px #0009;
+}
+.spot-mark[hidden] {
+  display: none;
+}
+.spot-mark.chosen {
+  outline: 3px solid var(--spot);
+  outline-offset: 3px;
+}
+/* Where the second splat has a spot that ended up beside the first's. */
+.spot-mark.ghost {
+  background: none;
+  border-color: var(--spot);
+  color: var(--spot);
+  text-shadow: 0 0 3px #000, 0 0 3px #000;
 }
 
-.landmark-rows {
-  display: flex;
-  flex-direction: column;
+.spots {
+  display: grid;
   gap: 5px;
 }
-
-.lm-row {
-  display: grid;
-  grid-template-columns: 16px 24px minmax(0, 1fr) minmax(0, 1fr) 46px 20px;
+.spot-row {
+  display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
 }
-
-.lm-row input {
-  margin: 0;
-  accent-color: var(--ac);
+.ui .spot-row > button:first-child {
+  flex: 1;
+  justify-content: flex-start;
+  gap: 9px;
+  padding: 5px 8px;
 }
-
-.lm-row.outlier .lm-err {
-  color: var(--wn);
+.ui .spot-row > button[aria-pressed='true'] {
+  border-color: var(--spot);
+  background: #ffffff1a;
 }
-
-.lm-id {
-  font: 700 12px var(--mo);
-  text-align: center;
+.spot-row b {
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: #22c55e;
 }
-
-.lm-kind {
-  display: block;
-  font: 500 9px var(--mo);
-  color: var(--mu);
-  line-height: 1;
+.spot-row b.off {
+  background: #f59e0b;
 }
-
-.lm-row .lm-btn {
-  padding: 4px 6px;
-  font-size: 11.5px;
+.spot-row b.bad {
+  background: #ef4444;
 }
-
-.lm-row .lm-btn.armed {
-  border-color: var(--ac);
-  background: #0c4a6e;
-  color: #fff;
-}
-
-.lm-err {
-  font: 11px var(--mo);
-  color: var(--mu);
-  text-align: right;
-}
-
-.lm-row .lm-del {
-  padding: 2px 4px;
-  font-size: 13px;
-  line-height: 1;
-  color: var(--mu);
-  background: transparent;
+.ui .spot-row > [data-action='remove'] {
+  width: 26px;
+  padding: 5px 0;
   border-color: transparent;
+  background: none;
+  color: var(--mu);
+  font-size: 15px;
+}
+.ui .spot-row > [data-action='remove']:hover {
+  color: var(--tx);
+}
+.spot-row.next {
+  gap: 9px;
+  padding: 6px 9px;
+  font: 500 12px/1.2 system-ui, sans-serif;
+  color: var(--mu);
+}
+.spot-row.next i {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px #94a3b873;
+  color: var(--mu);
 }
 
-.lm-row .lm-del:hover:not(:disabled) {
-  color: var(--wn);
-  border-color: #f871714d;
-}
-
-.progress-track {
-  height: 4px;
-  flex: none;
-  background: #05080e;
-  border-radius: 4px;
-  overflow: hidden;
-}
-
-.progress-bar {
-  height: 100%;
-  width: 0;
-  background: var(--ac);
-  transition: width 0.1s linear;
-}
-
+/* One above the other on a phone. */
 @media (max-width: 760px) {
-  .merge-stage {
-    grid-template-columns: 1fr;
+  .merge-side,
+  .merge-side[data-side='source'] {
+    left: 0;
+    width: 100%;
+    height: 50%;
+    bottom: auto;
+    border-left: 0;
   }
-
-  .viewport-title .muted {
-    max-width: 16ch;
+  .merge-side[data-side='source'] {
+    top: 50%;
+    border-top: 1px solid var(--b);
+  }
+  .merge.together .merge-side[data-side='target'] {
+    height: 100%;
+  }
+  .merge-side > .ui-chip {
+    top: 8px;
+    left: 8px;
+  }
+  .merge-side[data-side='source'] > .merge-open {
+    right: 0;
+  }
+  .merge-side[data-side='source'] > .ui-chip {
+    max-width: calc(100% - 16px);
+  }
+  .ui .spot-row > button:first-child {
+    padding: 9px 8px;
+  }
+  .ui .spot-row > [data-action='remove'] {
+    width: 40px;
+    padding: 9px 0;
   }
 }

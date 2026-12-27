@@ -39,6 +39,8 @@ export interface PlacedSplat {
   readonly index: Node<'int'>;
   readonly center: Node<'vec3'>;
   readonly opacity: Node<'float'>;
+  /** `place` always gets it, and may leave it out of what it gives back. */
+  readonly color?: Node<'vec3'>;
 }
 
 /**
@@ -46,12 +48,12 @@ export interface PlacedSplat {
  * detail finer than a splat survives. Without it the material is unchanged.
  */
 export interface SplatShading {
-  /** Vertex stage: moves or fades splats. Draw order still follows the scene, so keep moves short. */
+  /** Vertex stage: moves, fades or colors splats. Draw order still follows the scene, so keep moves short. */
   place?(splat: PlacedSplat): PlacedSplat;
   /** Vertex stage: return true to skip a splat outright. `reach` is how far it extends in meters. */
   cull?(center: Node<'vec3'>, reach: Node<'float'>): Node<'bool'>;
   /** Fragment stage: the color of this splat at `world`. May call `Discard()`. */
-  shade(world: Node<'vec3'>, color: Node<'vec3'>): Node<'vec3'>;
+  shade?(world: Node<'vec3'>, color: Node<'vec3'>): Node<'vec3'>;
 }
 
 export interface WebGPUSplatOptions {
@@ -222,7 +224,7 @@ export class WebGPUSplatMesh {
     const vQuad = varying(vec2(0.0, 0.0), 'vSplatQuad');
     const vColorOpacity = varying(vec4(1.0, 1.0, 1.0, 1.0), 'vSplatColorOpacity');
     const shading = this.shading;
-    const vWorld = shading ? varying(vec3(0.0, 0.0, 0.0), 'vSplatWorld') : null;
+    const vWorld = shading?.shade ? varying(vec3(0.0, 0.0, 0.0), 'vSplatWorld') : null;
 
     const uViewRow0 = this.uViewRow0;
     const uViewRow1 = this.uViewRow1;
@@ -236,7 +238,7 @@ export class WebGPUSplatMesh {
     const uMaxRadiusPx = this.uMaxRadiusPx;
 
     material.vertexNode = Fn(() => {
-      const placed = shading?.place?.({ index: splatIndex, center: storedCenter, opacity: aColorOpacity.w });
+      const placed = shading?.place?.({ index: splatIndex, center: storedCenter, opacity: aColorOpacity.w, color: aColorOpacity.xyz });
       const aCenter = placed?.center ?? storedCenter;
       const worldCenter = vec4(aCenter, 1.0);
       const viewCenter = cameraViewMatrix.mul(worldCenter);
@@ -365,7 +367,7 @@ export class WebGPUSplatMesh {
         vWorld.assign(aCenter.add(row0.mul(dView.x)).add(row1.mul(dView.y)).add(row2.mul(dView.z)));
       }
       vQuad.assign(q.mul(sigmaMult));
-      vColorOpacity.assign(vec4(aColorOpacity.xyz, clamp(opacity, 0.0, 1.0)));
+      vColorOpacity.assign(vec4(placed?.color ?? aColorOpacity.xyz, clamp(opacity, 0.0, 1.0)));
 
       const outX = clipCenter.x.add(ndcOffset.x.mul(clipCenter.w));
       const outY = clipCenter.y.add(ndcOffset.y.mul(clipCenter.w));
@@ -381,8 +383,8 @@ export class WebGPUSplatMesh {
     })();
 
     material.colorNode =
-      shading && vWorld
-        ? Fn(() => shading.shade(vWorld, vColorOpacity.xyz))()
+      shading?.shade && vWorld
+        ? Fn(() => shading.shade!(vWorld, vColorOpacity.xyz))()
         : vColorOpacity.xyz;
 
     material.opacityNode = Fn(() => {

@@ -1,9 +1,19 @@
-import type { FixSkyConfigV1, FlightDocumentV1, Quat4, ToolCommandRegistry, Vec3 } from '@splat-tools/contracts';
-import type { History, SolidState } from '@splat-tools/io';
+import type { FixSkyConfigV1, FlightDocumentV1, Quat4, Sim3Transform, ToolCommandRegistry, Vec3 } from '@splat-tools/contracts';
+import type { History, SolidState, Spot } from '@splat-tools/io';
 
 /** What the hub and the pages agree on. Types only, so the hub entry stays small. */
 
 export type ExampleId = 'dam' | 'sr22' | 'bear' | 'atelier' | 'spring';
+
+/** One step of putting a second splat on the open one. Points are in the coordinates of their files. */
+export interface MergeStep {
+  readonly second: File | null;
+  readonly spots: readonly Spot[];
+  /** The fit after Fine-Tune. Without it the spots make the fit. */
+  readonly tuned: Sim3Transform | null;
+  /** The step that made one splat of two. Undo opens the first one again, as it was. */
+  readonly made?: { readonly before: File; readonly after: File; readonly sky: OpenSplat['work']['sky'] };
+}
 
 /** The one splat that every page works on. */
 export interface OpenSplat {
@@ -23,6 +33,12 @@ export interface OpenSplat {
       config: FixSkyConfigV1;
       /** Once the sky is in the splat: the splat without it. */
       applied?: { readonly source: File; readonly config: FixSkyConfigV1 };
+    };
+    merge?: {
+      readonly steps: History<MergeStep>;
+      together: boolean;
+      /** The second splat that the page went to Together for by itself. */
+      jumped: File | null;
     };
   };
 }

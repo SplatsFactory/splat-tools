@@ -1,182 +1,108 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from 'vitest';
+import type { Sim3Transform, Vec3 } from '@splat-tools/contracts';
 import {
   applySim3,
+  byteSourceFromUint8Array,
+  collectMergedPlyBytes,
   createSyntheticAlignmentPair,
   createSyntheticStitchPair,
   normVec3,
   parsePlyHeaderFromBytes,
+  streamMergedPlyChunks,
   subVec3
 } from '@splat-tools/io';
-import { createMergeCommandRegistry, createMergeController } from './index';
-import controllerSource from './controller.ts?raw';
-import uiSource from './ui.ts?raw';
-import playcanvasViewerSource from '../../../packages/viewer/src/playcanvasViewer.ts?raw';
+import { parsePlySplat } from '../../play/src/splat/loaders';
+import { advice, EMPTY, exportSession, importSession, judge, nextId, putSpot, startMerge } from './state';
+import { between, joinScenes } from './together';
 
-describe('@splat-tools/merge — v2 controller, stitch, SH export & command bus', () => {
-  it('replays a full synthetic alignment, Undo/Redo, ICP refine, session round-trip, and chunked PLY export', async () => {
-    const controller = createMergeController(() => new Date('2026-12-10T16:30:00.000Z'));
-    const fixture = createSyntheticAlignmentPair(1);
+const sources = import.meta.glob('./*.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+const second = new File(['x'], 'second.ply');
+const away = (fit: Sim3Transform, { source, target }: { source: Vec3; target: Vec3 }) => normVec3(subVec3(applySim3(fit, source), target));
 
-    await controller.loadSynthetic({ populateLandmarks: false, shDegree: 1 });
-    expect(controller.getSnapshot().canExport).toBe(false);
-    expect(controller.getSnapshot().pickArmed).toBe(true);
-
-    // Pick A..D with auto-advance
-    for (const lm of fixture.landmarks) {
-      controller.setLandmark(lm.id, 'target', lm.target, true);
-      expect(controller.getSnapshot().activeSide).toBe('source');
-      controller.setLandmark(lm.id, 'source', lm.source, true);
+describe('Merge', () => {
+  it('fits two splats after clicking the same spots in both, and tells what to do until then', () => {
+    const { landmarks } = createSyntheticAlignmentPair(1);
+    const { steps } = startMerge({ ...EMPTY, second });
+    const say = () => advice(steps.current, judge(steps.current));
+    for (const { target, source } of landmarks) {
+      steps.push({ ...steps.current, spots: putSpot(steps.current.spots, 'target', target) });
+      steps.push({ ...steps.current, spots: putSpot(steps.current.spots, 'source', source) });
+      expect(say()).toBe(steps.current.spots.length < 3 ? 'Click the same spot in both' : 'Fits well');
     }
+    expect(steps.current.spots.map((s) => s.id)).toEqual(['1', '2', '3', '4']);
+    const { transform, grades } = judge(steps.current);
+    for (const spot of landmarks) expect(away(transform!, spot)).toBeLessThan(1e-6);
+    expect([...grades.values()]).toEqual(['good', 'good', 'good', 'good']);
 
-    const solvedSnap = controller.getSnapshot();
-    expect(solvedSnap.canExport).toBe(true);
-    expect(solvedSnap.coarse?.rmse).toBeLessThan(1e-6);
-    expect(solvedSnap.pickArmed).toBe(false);
-
-    // Undo / Redo works deterministically
-    controller.undo();
-    expect(controller.getSnapshot().canRedo).toBe(true);
-    controller.redo();
-    expect(controller.getSnapshot().coarse?.rmse).toBeLessThan(1e-6);
-
-    // Perturb D slightly and confirm ICP refines back toward ground truth
-    const d = fixture.landmarks[3];
-    controller.setLandmark('D', 'target', [d.target[0] + 0.15, d.target[1], d.target[2] - 0.12], false);
-    const beforeIcp = controller.getSnapshot();
-    expect(beforeIcp.coarse!.rmse).toBeGreaterThan(0.01);
-
-    const afterIcp = controller.runIcpRefine({ maxIterations: 15, trimFraction: 0.75 });
-    expect(afterIcp.icp).not.toBeNull();
-    expect(afterIcp.icp!.finalRmse).toBeLessThan(afterIcp.icp!.initialRmse);
-
-    // Session v2 JSON round-trip
-    const json = controller.exportSessionJson();
-    const replayed = createMergeController();
-    await replayed.loadSynthetic({ populateLandmarks: false, shDegree: 1 });
-    const importedSnap = replayed.importSessionJson(json);
-    expect(importedSnap.pairs.length).toBe(4);
-    expect(importedSnap.canExport).toBe(true);
-
-    // Stream chunked merged PLY and verify vertex count & SH degree
-    const chunks: Uint8Array[] = [];
-    for await (const chunk of controller.streamMergedPly({ chunkVertices: 64 })) {
-      chunks.push(chunk);
-    }
-    expect(chunks.length).toBeGreaterThan(4);
-    const totalLen = chunks.reduce((acc, c) => acc + c.byteLength, 0);
-    const combined = new Uint8Array(totalLen);
-    let offset = 0;
-    for (const c of chunks) {
-      combined.set(c, offset);
-      offset += c.byteLength;
-    }
-    const mergedHeader = parsePlyHeaderFromBytes(combined);
-    expect(mergedHeader.vertexCount).toBe(
-      solvedSnap.target!.vertexCount + solvedSnap.source!.vertexCount
-    );
-    expect(mergedHeader.shDegree).toBe(1);
+    steps.undo();
+    steps.undo();
+    steps.undo();
+    expect(say()).toBe('Click the same spot in both');
+    steps.redo();
+    expect(say()).toBe('Fits well');
   });
 
-  it('solves synthetic adjacent-road stitch pair with RMSE < 1e-6 and streams merged PLY', async () => {
-    const controller = createMergeController();
-    const fixture = createSyntheticStitchPair(2);
-
-    await controller.loadSyntheticStitch({ populateLandmarks: false, shDegree: 2 });
-    expect(controller.getSnapshot().alignmentMode).toBe('stitch');
-    expect(controller.getSnapshot().pairs.map(p => p.kind)).toEqual(['join', 'direction', 'plane', 'plane']);
-    expect(controller.getSnapshot().canExport).toBe(false);
-
-    for (const lm of fixture.landmarks) {
-      controller.setLandmark(lm.id, 'target', lm.target, true);
-      controller.setLandmark(lm.id, 'source', lm.source, true);
-    }
-
-    const snap = controller.getSnapshot();
-    expect(snap.canExport).toBe(true);
-    expect(snap.coarse?.rmse).toBeLessThan(1e-6);
-    for (const lm of fixture.landmarks) {
-      expect(normVec3(subVec3(applySim3(snap.activeTransform!, lm.source), lm.target))).toBeLessThan(1e-6);
-    }
-
-    const chunks: Uint8Array[] = [];
-    for await (const chunk of controller.streamMergedPly({ chunkVertices: 48 })) {
-      chunks.push(chunk);
-    }
-    expect(chunks.length).toBeGreaterThan(4);
-    const totalLen = chunks.reduce((acc, c) => acc + c.byteLength, 0);
-    const merged = new Uint8Array(totalLen);
-    let off = 0;
-    for (const c of chunks) {
-      merged.set(c, off);
-      off += c.byteLength;
-    }
-    const header = parsePlyHeaderFromBytes(merged);
-    expect(header.vertexCount).toBe(snap.target!.vertexCount + snap.source!.vertexCount);
-    expect(header.shDegree).toBe(2);
+  it('fits splats that only touch, without being told so', () => {
+    const { landmarks } = createSyntheticStitchPair(2);
+    const { transform } = judge({ ...EMPTY, second, spots: landmarks.map(({ target, source }, i) => ({ id: String(i + 1), target, source })) });
+    for (const spot of landmarks) expect(away(transform!, spot)).toBeLessThan(1e-6);
   });
 
-  it('exposes uniform agent/WebMCP commands via createMergeCommandRegistry', async () => {
-    const controller = createMergeController();
-    let tint = true;
-    let sourceOpacity = 0.88;
-    const reg = createMergeCommandRegistry(controller, {
-      getViewerInfo: () => ({
-        primaryBackend: 'playcanvas',
-        sourceBackend: 'playcanvas',
-        activeWebGLContexts: 2,
-        overlayTint: tint,
-        sourceOpacity,
-        upSign: 1
-      }),
-      setOverlayStyle: s => {
-        if (s.tint !== undefined) tint = s.tint;
-        if (s.sourceOpacity !== undefined) sourceOpacity = s.sourceOpacity;
-        return {
-          primaryBackend: 'playcanvas',
-          sourceBackend: 'playcanvas',
-          activeWebGLContexts: 2,
-          overlayTint: tint,
-          sourceOpacity,
-          upSign: 1
-        };
-      }
-    });
-
-    expect(reg.list().length).toBeGreaterThanOrEqual(14);
-    await reg.run('load_synthetic', { populateLandmarks: true, shDegree: 1 });
-    const state = await reg.run<ReturnType<typeof controller.getSnapshot>>('get_state');
-    expect(state.canExport).toBe(true);
-    expect(state.coarse?.rmse).toBeLessThan(1e-6);
-
-    const stitch = await reg.run<ReturnType<typeof controller.getSnapshot>>('load_synthetic_stitch', {
-      populateLandmarks: true,
-      shDegree: 1
-    });
-    expect(stitch.alignmentMode).toBe('stitch');
-    expect(stitch.coarse?.rmse).toBeLessThan(1e-6);
-
-    const styled = await reg.run<{ overlayTint: boolean; sourceOpacity: number; activeWebGLContexts: number }>(
-      'set_overlay_style',
-      { tint: false, sourceOpacity: 0.65 }
-    );
-    expect(styled.overlayTint).toBe(false);
-    expect(styled.sourceOpacity).toBe(0.65);
-    expect(styled.activeWebGLContexts).toBe(2);
-
-    const session = await reg.run<{ schemaVersion: number; privacy: { localOnly: boolean; telemetry: string } }>(
-      'export_session'
-    );
-    expect(session.schemaVersion).toBe(2);
-    expect(session.privacy).toEqual({ localOnly: true, telemetry: 'aggregate-page-views' });
+  it('puts a click where a side is missing, first in the oldest row', () => {
+    let spots = putSpot([], 'target', [1, 0, 0]);
+    spots = putSpot(spots, 'target', [2, 0, 0]);
+    spots = putSpot(spots, 'source', [3, 0, 0]);
+    expect(spots).toEqual([{ id: '1', target: [1, 0, 0], source: [3, 0, 0] }, { id: '2', target: [2, 0, 0] }]);
+    expect(putSpot(spots, 'source', [4, 0, 0], '1')[0].source).toEqual([4, 0, 0]);
+    expect(nextId(spots.slice(1))).toBe('1');
   });
 
-  it('keeps /merge and PlayCanvas viewer strictly browser-local with zero upload network calls', () => {
-    for (const src of [controllerSource, uiSource, playcanvasViewerSource]) {
-      expect(src).not.toMatch(/\bfetch\s*\(/);
-      expect(src).not.toMatch(/\bXMLHttpRequest\b/);
-      expect(src).not.toMatch(/\bsendBeacon\b/);
-      expect(src).not.toMatch(/https?:\/\//);
-    }
+  it('names the spot that does not match, and says when spots are in one line', () => {
+    const good = createSyntheticAlignmentPair(0).landmarks.map(({ target, source }, i) => ({ id: String(i + 1), target, source }));
+    const wrong = [...good, { id: '5', target: [0, 0, 0] as Vec3, source: [2, 3, 1] as Vec3 }];
+    const say = (spots: typeof good) => advice({ ...EMPTY, second, spots }, judge({ ...EMPTY, second, spots }));
+    expect(say(wrong)).toBe('Spot 5 doesn’t match. Move it or remove it');
+    expect(judge({ ...EMPTY, second, spots: wrong }).transform).toEqual(judge({ ...EMPTY, second, spots: good }).transform);
+    expect(say([good[0], good[1], { ...good[2], source: good[3].source }])).toBe('One spot doesn’t match. Move it, or click a fourth');
+    const line = [0, 1, 2].map((v, i) => ({ id: String(i + 1), target: [v, 0, 0.01 * i * i] as Vec3, source: [v, 1, 0] as Vec3 }));
+    expect(say(line)).toBe('The spots are in one line. Click one beside it');
+  });
+
+  it('writes a session and reads it back', () => {
+    const { landmarks, knownSourceToTarget } = createSyntheticAlignmentPair(1);
+    const step = { ...EMPTY, second, spots: landmarks.map(({ target, source }, i) => ({ id: String(i + 1), target, source })), tuned: knownSourceToTarget };
+    const session = JSON.parse(JSON.stringify(exportSession(step, null)));
+    expect(session).toMatchObject({ schemaVersion: 2, activeTransform: 'refined', privacy: { localOnly: true } });
+    expect(importSession(session)).toEqual({ spots: step.spots, tuned: knownSourceToTarget });
+    expect(() => importSession({ schemaVersion: 2 })).toThrow('Not a merge session');
+  });
+
+  it('merges in pieces to the same file as in one go, with all color data', async () => {
+    const { targetBytes, sourceBytes, knownSourceToTarget } = createSyntheticAlignmentPair(2);
+    const [first, other] = [byteSourceFromUint8Array(targetBytes), byteSourceFromUint8Array(sourceBytes)];
+    const parts: Uint8Array[] = [];
+    for await (const part of streamMergedPlyChunks(first, other, knownSourceToTarget, { chunkVertices: 64 })) parts.push(part);
+    expect(parts.length).toBeGreaterThan(4);
+    const merged = new Uint8Array(await new Blob(parts as BlobPart[]).arrayBuffer());
+    expect(merged).toEqual(await collectMergedPlyBytes(first, other, knownSourceToTarget));
+    const { vertexCount, shDegree } = parsePlyHeaderFromBytes(merged);
+    expect(shDegree).toBe(2);
+    expect(vertexCount).toBe(parsePlyHeaderFromBytes(targetBytes).vertexCount + parsePlyHeaderFromBytes(sourceBytes).vertexCount);
+  });
+
+  it('shows in Together what will be in the file', async () => {
+    const { targetBytes, sourceBytes, knownSourceToTarget } = createSyntheticAlignmentPair(0);
+    const read = (bytes: Uint8Array) => parsePlySplat(bytes.slice().buffer);
+    const both = joinScenes(read(targetBytes), read(sourceBytes), between([0, 0, 0, 1], knownSourceToTarget, [0, 0, 0, 1]));
+    const saved = read(await collectMergedPlyBytes(byteSourceFromUint8Array(targetBytes), byteSourceFromUint8Array(sourceBytes), knownSourceToTarget));
+    expect(both.count).toBe(saved.count);
+    for (const key of ['positions', 'scales', 'rotations', 'colors', 'opacities'] as const)
+      expect(Math.max(...both[key].map((v, i) => Math.abs(v - saved[key][i])))).toBeLessThan(1e-5);
+  });
+
+  it('sends nothing anywhere', () => {
+    expect(Object.keys(sources)).toContain('./index.ts');
+    for (const [name, text] of Object.entries(sources)) if (!name.endsWith('.test.ts')) expect(text, name).not.toMatch(/\bfetch\s*\(|XMLHttpRequest|sendBeacon|https?:\/\//);
   });
 });
