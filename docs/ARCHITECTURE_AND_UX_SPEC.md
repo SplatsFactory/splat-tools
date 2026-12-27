@@ -136,7 +136,7 @@ Below 760 px the view stacks above the panel. Labels name the function only; pag
 | `…&eye=x,y,z&target=x,y,z` | Either one, seen from there |
 
 - **Names are checked strictly** (`address.ts`). A path is lowercase letters, digits and hyphens in at least one folder, and the page puts the host in front itself. So an address can't make it load anything else, and the CSP refuses other hosts as well.
-- A packed splat opens in its version without water. A splat stands the way it was turned when its water was saved.
+- A packed splat opens in its version without water. It is turned as `scene.rotation` in the water file says, or without one the way files usually open. So the two have to be files that belong together.
 - **It tells the page around it how it goes**, with `postMessage({ type: 'splat-tools:view', state })`: `loading` (with `share` from 0 to 1 when known), `ready` once the water is on screen, `failed` (`reason`: `webgpu` or `error`), `touched` at the first touch, and `escape` for that key. The gallery shows the frame only after `ready`.
 - **It counts nothing.** The gallery has counted the visit. PostHog isn't in this entry, and `no-transform` keeps Cloudflare from adding its beacon.
 - **Trying it with a local gallery:** `VIEW_IN=http://127.0.0.1:5253 npm run build` lets that address frame `/view` as well. The live site is always built without it.
