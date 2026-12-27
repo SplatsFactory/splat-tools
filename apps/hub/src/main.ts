@@ -281,7 +281,7 @@ recordButton.addEventListener('click', () => void loadRecorder().then((m) => m.t
 input.addEventListener('change', () => {
   const files = [...(input.files ?? [])];
   input.value = '';
-  void loadMenu().then((m) => m.add(files));
+  void loadMenu().then((m) => m.add(files, true));
 });
 setTimeout(loadMenu, 1200);
 

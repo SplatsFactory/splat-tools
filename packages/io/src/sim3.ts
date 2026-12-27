@@ -141,15 +141,18 @@ const covariance = (points: readonly Vec3[]): Mat3 => {
   return cov;
 };
 
+/** Landmarks that crowd together say little about the turn. Compares each with each, so only a person's few are asked. */
 const clusteredWarnings = (points: readonly Vec3[]): string[] => {
-  const distances: number[] = [];
+  if (points.length > 100) return [];
+  let max = 0;
+  let min = Infinity;
   for (let i = 0; i < points.length; i += 1) {
     for (let j = i + 1; j < points.length; j += 1) {
-      distances.push(normVec3(subVec3(points[i], points[j])));
+      const distance = normVec3(subVec3(points[i], points[j]));
+      max = Math.max(max, distance);
+      if (distance > EPSILON) min = Math.min(min, distance);
     }
   }
-  const max = Math.max(...distances);
-  const min = Math.min(...distances.filter(distance => distance > EPSILON));
   return Number.isFinite(min) && max > EPSILON && min / max < 0.2 ? ['clustered-landmarks'] : [];
 };
 
@@ -247,6 +250,12 @@ const fromColumns = (first: Vec3, second: Vec3, third: Vec3): Mat3 => [
   [first[2], second[2], third[2]]
 ];
 
+/**
+ * Points on a wall have hardly any depth, and which side of the wall they are on is chance. Only points with
+ * depth, here 4% of their length (squared), can tell a mirror image.
+ */
+const FLAT = 0.0016;
+
 const rotationFromSvd = (sourceCentered: readonly Vec3[], targetCentered: readonly Vec3[]) => {
   const targetSourceCovariance: Mat3 = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
   for (let index = 0; index < sourceCentered.length; index += 1) {
@@ -282,7 +291,7 @@ const rotationFromSvd = (sourceCentered: readonly Vec3[], targetCentered: readon
   const correction = determinantMat3(uncorrected) < 0 ? -1 : 1;
   const correctedLeft = fromColumns(firstLeft, secondLeft, scaleVec3(thirdLeft, correction));
   const rotation = mulMat3(correctedLeft, transposeMat3(rightVectors));
-  const mirrored = correction < 0 && hasThirdAxis;
+  const mirrored = correction < 0 && singularValues[2] > singularValues[0] * FLAT;
   return { rotation, mirrored };
 };
 

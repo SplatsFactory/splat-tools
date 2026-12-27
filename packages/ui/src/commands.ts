@@ -16,7 +16,7 @@ export function pageCommands(host: ToolHost, toolId: string, commands: Readonly<
     toolId,
     Object.entries(commands).map(([name, { run, schema, about, readOnly }]) => ({
       name,
-      title: name.replace(/([A-Z])/g, ' $1').replace(/^./, (c) => c.toUpperCase()),
+      title: name.replace(/([A-Z])|_/g, ' $1').replace(/^./, (c) => c.toUpperCase()),
       description: about,
       readOnly,
       inputSchema: schema ?? { type: 'object' },

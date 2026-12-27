@@ -15,3 +15,4 @@ export * from './history';
 export * from './solids';
 export * from './writeSplat';
 export * from './pick';
+export * from './spots';

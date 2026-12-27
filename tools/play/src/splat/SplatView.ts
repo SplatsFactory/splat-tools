@@ -8,13 +8,23 @@ import { selectAntialias } from '../runtime/antialias';
 import { FramePerf } from '../runtime/framePerf';
 import { drawTimer, perfCommands } from '../runtime/perfCommands';
 import { OUTDOORS, outdoorBackdrop, type BackdropScene } from './backdrop';
-import { WebGPUSplatMesh } from './WebGPUSplatMesh';
+import { WebGPUSplatMesh, type SplatShading } from './WebGPUSplatMesh';
 import type { GaussianSplatScene } from './types';
 import { homeLook, type Shown } from './work';
 
 const EXPOSURE = 1.04;
 /** How long to go on drawing after a change. Splats are put back in order a few frames after the camera moves. */
 const SETTLE_MS = 700;
+/** How long the camera has to rest before all pixels are drawn again. */
+const REST_MS = 200;
+
+export interface SplatViewOptions {
+  readonly shading?: SplatShading;
+  /** Nothing but splats is drawn. They have no hard edges to smooth, which costs a lot. */
+  readonly splatsOnly?: boolean;
+  /** The most pixels to draw while the camera moves. */
+  readonly movingPixels?: number;
+}
 
 /** The open splat on screen, its camera, and when it is drawn. */
 export class SplatView {
@@ -39,6 +49,9 @@ export class SplatView {
   private straight: T.Vector3 | null = null;
   private until = 0;
   private last = 0;
+  /** Pixels per CSS pixel while the camera rests, and when it last moved. */
+  private readonly sharp: number;
+  private moved = -Infinity;
   private frame = 0;
   private readonly timeDrawing: () => void;
   private readonly resize: ResizeObserver;
@@ -47,12 +60,14 @@ export class SplatView {
   constructor(
     private readonly root: HTMLElement,
     private readonly view: HTMLElement,
-    readonly canvas: HTMLCanvasElement
+    readonly canvas: HTMLCanvasElement,
+    private readonly options: SplatViewOptions = {}
   ) {
     const ratio = Math.min(devicePixelRatio || 1, 2);
+    this.sharp = ratio;
     this.renderer = new WebGPURenderer({
       canvas,
-      antialias: selectAntialias(location.search, ratio),
+      antialias: selectAntialias(location.search, options.splatsOnly ? Infinity : ratio),
       powerPreference: 'high-performance',
       trackTimestamp: wantsPerf()
     });
@@ -62,7 +77,10 @@ export class SplatView {
     this.orbit = new OrbitControls(this.camera, canvas);
     this.orbit.enableDamping = true;
     this.orbit.dampingFactor = 0.08;
-    this.orbit.addEventListener('change', () => this.wake());
+    this.orbit.addEventListener('change', () => {
+      this.moved = performance.now();
+      this.wake();
+    });
     this.resize = new ResizeObserver(() => this.fit());
   }
 
@@ -95,7 +113,7 @@ export class SplatView {
   show(cloud: GaussianSplatScene, outdoors: boolean, plain = false): void {
     if (this.splats) this.splats.setScene(cloud);
     else {
-      this.splats = new WebGPUSplatMesh(cloud, { depthBias: 0.00018, renderOrder: 20 });
+      this.splats = new WebGPUSplatMesh(cloud, { depthBias: 0.00018, renderOrder: 20, shading: this.options.shading });
       this.splats.onSort = (ms, bytes, thread) => {
         this.perf.add(thread === 'worker' ? 'sortWorker' : 'sort', ms);
         this.perf.count('sorts');
@@ -215,12 +233,19 @@ export class SplatView {
     if (!w || !h) return;
     this.camera.aspect = w / h;
     // The view runs under the panel. Shift it, so the middle of the scene is the middle of what shows.
-    const inset = railInset(this.root);
+    const inset = railInset(this.root, this.view);
     if (inset) this.camera.setViewOffset(w, h, inset / 2, 0, w, h);
     else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
     this.wake();
+  }
+
+  /** Pixels per CSS pixel for this frame. */
+  private ratioAt(now: number): number {
+    const { movingPixels = Infinity } = this.options;
+    if (this.filming || now - this.moved > REST_MS) return this.sharp;
+    return Math.min(this.sharp, Math.sqrt(movingPixels / (this.view.clientWidth * this.view.clientHeight)));
   }
 
   private readonly tick = (now: number) => {
@@ -234,7 +259,8 @@ export class SplatView {
     this.last = now;
     this.perf.frame(now);
     const from = performance.now();
-    const ratio = this.renderer.getPixelRatio();
+    const ratio = this.ratioAt(now);
+    if (ratio !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(ratio);
     const [w, h] = [this.view.clientWidth * ratio, this.view.clientHeight * ratio];
     if (!w || !h) return;
     this.camera.updateMatrixWorld();

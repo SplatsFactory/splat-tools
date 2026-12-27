@@ -8,14 +8,13 @@ See [docs/ARCHITECTURE_AND_UX_SPEC.md](docs/ARCHITECTURE_AND_UX_SPEC.md) for the
 
 - `apps/hub` (`@splat-tools/hub`): The top bar and the pages' addresses. Holds the open splat, its menu, Record and Save.
 - `packages/contracts` (`@splat-tools/contracts`): Schemas and validators for `alignment-session.json` v2, `flight.json` v1 and `colliders.json`, and the command contract for agents. No DOM.
-- `packages/io` (`@splat-tools/io`): Reads and writes PLY in chunks, turns splats with their spherical harmonics, solves alignments, bakes skies, builds collision shells and finds water. No DOM.
-- `packages/viewer` (`@splat-tools/viewer`): The PlayCanvas viewer that Merge uses, and its map from above.
+- `packages/io` (`@splat-tools/io`): Reads and writes PLY in chunks, turns splats with their spherical harmonics, lines splats up, bakes skies, builds collision shells and finds water. No DOM.
 - `packages/ui` (`@splat-tools/ui`): What a page looks like (view, panel, bottom bar) and what it gets from the hub (`host.ts`). Loaded with the first page, never by the hub entry.
-- `tools/merge`: **Merge** lines up two splats of one place and makes them one.
+- `tools/merge`: **Merge** lines up two splats of one place and makes them one: click the same three spots in both.
 - `tools/sky`: **Sky** gives a splat a clean sky and removes floaters.
 - `tools/collision`: **Collision** builds a solid shell around a splat, with patches and shapes added by hand, and drops balls on it.
 - `tools/water`: **Water** runs real water in a splat. Edit Water finds a lake from one click, then lets you correct its outline, spill edge, source and dry patches.
-- `tools/play`: **Cloth** and **Squish**, and the WebGPU view that every page but Merge draws with. Squish lifts the main object off its ground and makes it soft.
+- `tools/play`: **Cloth** and **Squish**, and the WebGPU view that every page draws with. Squish lifts the main object off its ground and makes it soft.
 - `tools/flight`: **Camera** makes a camera path: drawn on a map, flown with keyboard and mouse, or through views you place one by one. Then it rides along it.
 - `tools/flight-cli`: Node CLI and local editors that check a drawn camera path and record it frame by frame to MP4/WebM. Not part of the website. See its [README](tools/flight-cli/README.md).
 

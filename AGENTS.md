@@ -4,7 +4,7 @@ Canonical repo rules for every interactive harness working in `splat-tools` (`to
 
 ## Architecture Invariants
 
-1. **Keep the hub shell thin (`<= 20 KB` raw entry JS+CSS).** Never eagerly import `tools/*` or `playcanvas` in `apps/hub`. Every tool route MUST load via dynamic `import()`.
+1. **Keep the hub shell thin (`<= 20 KB` raw entry JS+CSS).** Never eagerly import `tools/*` in `apps/hub`. Every tool route MUST load via dynamic `import()`.
 2. **Keep `packages/contracts` and `packages/io` pure TypeScript with zero DOM or renderer dependencies.** They must run identically in Node tests, Web Workers, browsers, and future CLI/Splats Lab bridges.
 3. **Local-only file processing with minimal site analytics.** Splat files and session data remain local in browser memory and are never uploaded. `tools.monroes.space` uses edge-injected Cloudflare Web Analytics for aggregate page views only; keep CSP minimally scoped to it and to `assets.monroes.space`, which example splats too big for this repo are read from, and never add duplicate trackers or send file names, file contents, URL secrets, or personal data.
 4. **Every user action in a tool belongs on its typed command bus** (`ToolCommandRegistry`), so humans, Playwright, and WebMCP agents share one deterministic surface.
@@ -16,9 +16,9 @@ Canonical repo rules for every interactive harness working in `splat-tools` (`to
 
 After building, serve apps/hub/dist with its _headers and _redirects (e.g. Wrangler dev).
 Run `python3 scripts/safari-play.py http://127.0.0.1:8787` or substitute the deployed origin.
-The isolated Safari tab opens every page except Merge with the Atelier Room, adds a box and a
-camera path, checks that both are still there on the last page, saves them without downloading,
-and squishes the bear and the SR-22, with no console errors.
+The isolated Safari tab opens every page with the Atelier Room, adds a box and a camera path,
+checks that both are still there on the last page, saves them without downloading, squishes the
+bear and the SR-22, and merges two made-up splats, with no console errors.
 Use `--cloth-only` after the origin to isolate startup/CSP failures. Safari must already
 permit remote automation; the script does not change settings. If it says that a
 page draws nothing, wake the Mac's display (`caffeinate -u -t 120`): Safari draws no frames while it sleeps.

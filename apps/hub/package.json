@@ -14,7 +14,6 @@
     "@splat-tools/io": "*",
     "@splat-tools/merge": "*",
     "@splat-tools/play": "*",
-    "@splat-tools/viewer": "*",
     "posthog-js": "^1.458.9"
   }
 }

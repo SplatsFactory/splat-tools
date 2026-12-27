@@ -25,7 +25,6 @@ export default defineConfig({
     alias: {
       '@splat-tools/contracts': resolve(root, 'packages/contracts/src/index.ts'),
       '@splat-tools/io': resolve(root, 'packages/io/src/index.ts'),
-      '@splat-tools/viewer': resolve(root, 'packages/viewer/src/index.ts'),
       '@splat-tools/ui': resolve(root, 'packages/ui/src/index.ts'),
       '@splat-tools/merge': resolve(root, 'tools/merge/src/index.ts'),
       '@splat-tools/flight': resolve(root, 'tools/flight/src/index.ts'),
@@ -53,12 +52,10 @@ export default defineConfig({
           if (id.includes('/tools/play/')) return 'tool-play';
           if (id.includes('/node_modules/nedo-web-sim/')) return 'vendor-nedo';
           if (id.includes('/node_modules/three/')) return 'vendor-three';
-          if (id.includes('/node_modules/playcanvas/')) return 'vendor-playcanvas';
           const tool = /\/tools\/(merge|sky|collision|water|flight)\//.exec(id);
           if (tool) return `tool-${tool[1]}`;
           if (id.includes('/packages/ui/')) return 'ui-chrome';
           if (/\/apps\/hub\/src\/(popover|files|menus)/.test(id)) return 'hub-menus';
-          if (id.includes('/packages/viewer/')) return 'pkg-viewer';
           if (id.includes('/packages/io/')) return 'pkg-io';
           if (id.includes('/packages/contracts/')) return 'pkg-contracts';
           return undefined;

@@ -7,7 +7,6 @@
  *   .ui-view       the 3D/2D view, edge to edge
  *   .ui-rail       the settings, in one panel at the right (under the view on phones)
  *   .ui-foot       bottom left: a status chip, and .ui-bar with Pause and Reset
- *   .ui-hud        Merge only: floating top row of .ui-group control capsules
  *   .glass         the one floating surface
  */
 
@@ -51,37 +50,6 @@
   pointer-events: none;
   background: repeating-linear-gradient(#ffffff73 0 1px, transparent 1px 12.5%);
 }
-/* Split-view tools keep the view clear of the rail instead of running under it. */
-.ui-stage.rail-docked > .ui-view {
-  right: calc(var(--rail) + 24px);
-}
-
-/* HUD */
-.ui-hud {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  right: 12px;
-  z-index: 5;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 8px;
-  pointer-events: none;
-}
-.ui-stage.has-rail .ui-hud {
-  right: calc(var(--rail) + 24px);
-}
-.ui-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 10px;
-  pointer-events: auto;
-}
-
 /* Rail */
 .ui-rail {
   position: absolute;
@@ -213,8 +181,7 @@
 }
 
 /* Controls */
-:where(.ui) button,
-:where(.ui) .btn {
+:where(.ui) button {
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -234,8 +201,7 @@
 :where(.ui) [hidden] {
   display: none;
 }
-:where(.ui) button:hover:not(:disabled),
-:where(.ui) .btn:hover {
+:where(.ui) button:hover:not(:disabled) {
   border-color: var(--bh);
   background: #ffffff1a;
 }
@@ -244,14 +210,12 @@
   cursor: not-allowed;
 }
 :where(.ui) button.active,
-:where(.ui) button[aria-pressed='true'],
-:where(.ui) .btn.active {
+:where(.ui) button[aria-pressed='true'] {
   background: #0284c7;
   border-color: #0ea5e9;
   color: #fff;
 }
-:where(.ui) button.primary,
-:where(.ui) .btn.primary {
+:where(.ui) button.primary {
   background: #0284c7;
   border-color: #0ea5e9;
   color: #fff;
@@ -271,15 +235,6 @@
   border-color: #4ade80;
   color: #dcfce7;
 }
-/* Inside a glass capsule, controls go ghost until selected. */
-:where(.ui-group) > button:not(.active, .primary, .warn, .rec, .ok, [aria-pressed='true']),
-:where(.ui-group) > .btn:not(.active, .primary) {
-  border-color: transparent;
-  background: transparent;
-}
-:where(.ui) .btn input[type='file'] {
-  display: none;
-}
 :where(.ui) input[type='range'] {
   accent-color: var(--ac);
   cursor: pointer;
@@ -298,19 +253,6 @@
   font-family: var(--mo);
   font-size: 11.5px;
   resize: vertical;
-}
-
-/* Inline label + range inside a HUD capsule. */
-.ui-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 8px;
-  font: 500 12px/1 system-ui, sans-serif;
-  color: var(--mu);
-}
-.ui-inline input[type='range'] {
-  width: 76px;
 }
 
 /* Label / value / range, stacked. */
@@ -348,34 +290,7 @@
   text-align: right;
 }
 
-/* Status block used by non-viewport panels. */
-.status-banner {
-  padding: 8px 10px;
-  border-radius: 7px;
-  background: #05080ecc;
-  border: 1px solid var(--b);
-  font: 11px/1.45 var(--mo);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
 @media (max-width: 760px) {
-  .ui-hud {
-    top: 8px;
-    left: 8px;
-    right: 8px;
-    gap: 6px;
-  }
-  /* Rail tools: the HUD becomes one swipeable row so it never buries the viewport. */
-  .ui-stage.has-rail .ui-hud {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .ui-stage.has-rail .ui-group {
-    flex: none;
-    flex-wrap: nowrap;
-  }
   /* Rail tools stack: viewport on top, controls scroll beneath. */
   .ui-stage.has-rail {
     height: auto;
@@ -387,10 +302,6 @@
     right: 0;
     height: 56dvh;
     min-height: 320px;
-  }
-  .ui-stage.has-rail .ui-hud {
-    right: 8px;
-    max-width: calc(100% - 16px);
   }
   .ui-foot,
   .ui-stage.has-rail .ui-foot {

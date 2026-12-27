@@ -10,6 +10,11 @@ export interface IcpRefineOptions {
   tolerance?: number;
   /** Max source samples evaluated per iteration (default 1200). */
   maxSamples?: number;
+  /**
+   * Points farther apart than this don't pair up. All of the target is searched then, however big, and
+   * nothing is trimmed. A thinned target would pull the source together: its points are too far apart.
+   */
+  reach?: number;
 }
 
 export interface IcpRefineResult {
@@ -39,12 +44,13 @@ function sqDist(a: Vec3, b: Vec3): number {
   return dx * dx + dy * dy + dz * dz;
 }
 
-function matchAndTrim(
-  source: readonly Vec3[],
-  target: readonly Vec3[],
-  transform: Sim3Transform,
-  trimFraction: number
-): { srcInliers: Vec3[]; tgtInliers: Vec3[]; trimmedRmse: number } {
+interface Match {
+  srcInliers: Vec3[];
+  tgtInliers: Vec3[];
+  trimmedRmse: number;
+}
+
+function matchAndTrim(source: readonly Vec3[], target: readonly Vec3[], transform: Sim3Transform, trimFraction: number): Match {
   const pairs: Array<{ src: Vec3; tgt: Vec3; d2: number }> = [];
   for (let i = 0; i < source.length; i += 1) {
     const srcPt = source[i];
@@ -72,6 +78,67 @@ function matchAndTrim(
   };
 }
 
+/** Cells from the middle to the edge of the reach. Smaller cells find near points sooner and miss slower. */
+const RINGS = 4;
+
+/** Finds the nearest of many points within `reach`, looking from the middle outward. -1 when there is none. */
+export function nearestWithin(points: readonly Vec3[], reach: number): (at: Vec3) => number {
+  const size = reach / RINGS;
+  const mask = (1 << Math.max(8, Math.min(20, Math.ceil(Math.log2(points.length + 1))))) - 1;
+  const cell = (v: number) => Math.floor(v / size);
+  const slot = (x: number, y: number, z: number) => (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) & mask;
+  const slots = Uint32Array.from(points, ([x, y, z]) => slot(cell(x), cell(y), cell(z)));
+  const starts = new Uint32Array(mask + 2);
+  for (const s of slots) starts[s + 1] += 1;
+  for (let s = 0; s <= mask; s += 1) starts[s + 1] += starts[s];
+  const next = starts.slice();
+  const order = new Uint32Array(points.length);
+  const places = new Float64Array(points.length * 3);
+  slots.forEach((s, i) => {
+    order[next[s]] = i;
+    places.set(points[i], next[s]++ * 3);
+  });
+  return ([px, py, pz]) => {
+    let best = -1;
+    let bestD2 = reach * reach;
+    const [cx, cy, cz] = [cell(px), cell(py), cell(pz)];
+    for (let ring = 0; ring <= RINGS; ring += 1) {
+      // Nothing in this ring is closer than the rings within it.
+      if (bestD2 <= (Math.max(0, ring - 1) * size) ** 2) break;
+      for (let x = -ring; x <= ring; x += 1)
+        for (let y = -ring; y <= ring; y += 1) {
+          const step = Math.abs(x) === ring || Math.abs(y) === ring ? 1 : 2 * ring;
+          for (let z = -ring; z <= ring; z += step) {
+            const s = slot(cx + x, cy + y, cz + z);
+            for (let k = starts[s]; k < starts[s + 1]; k += 1) {
+              const [dx, dy, dz] = [places[k * 3] - px, places[k * 3 + 1] - py, places[k * 3 + 2] - pz];
+              const d2 = dx * dx + dy * dy + dz * dz;
+              if (d2 < bestD2) [best, bestD2] = [order[k], d2];
+            }
+          }
+        }
+    }
+    return best;
+  };
+}
+
+/** Pairs within reach. Points without one count as if their pair were just out of reach. */
+function matchWithin(source: readonly Vec3[], target: readonly Vec3[], nearest: (at: Vec3) => number, transform: Sim3Transform, reach: number): Match {
+  const srcInliers: Vec3[] = [];
+  const tgtInliers: Vec3[] = [];
+  let sum = 0;
+  for (const point of source) {
+    const moved = applySim3(transform, point);
+    const found = nearest(moved);
+    if (found >= 0) {
+      srcInliers.push(point);
+      tgtInliers.push(target[found]);
+    }
+    sum += found >= 0 ? sqDist(moved, target[found]) : reach * reach;
+  }
+  return { srcInliers, tgtInliers, trimmedRmse: Math.sqrt(sum / source.length) };
+}
+
 /**
  * Trimmed point-to-point ICP fine alignment seeded by a coarse Sim3 transform.
  * Monotonically guarded: never returns a transform with worse trimmed RMSE than `initial`.
@@ -86,6 +153,7 @@ export function refineSim3Icp(
   const trimFraction = Math.min(1, Math.max(0.25, options.trimFraction ?? 0.75));
   const tolerance = options.tolerance ?? 1e-5;
   const maxSamples = options.maxSamples ?? 1200;
+  const { reach } = options;
 
   if (sourcePoints.length < 4 || targetPoints.length < 4) {
     return {
@@ -100,21 +168,24 @@ export function refineSim3Icp(
   }
 
   const src = deterministicSubsample(sourcePoints, maxSamples);
-  const tgt = deterministicSubsample(targetPoints, maxSamples * 2);
+  const tgt = reach ? targetPoints : deterministicSubsample(targetPoints, maxSamples * 2);
+  const nearest = reach ? nearestWithin(tgt, reach) : null;
+  const matchAt = (transform: Sim3Transform) =>
+    reach && nearest ? matchWithin(src, tgt, nearest, transform, reach) : matchAndTrim(src, tgt, transform, trimFraction);
 
   let current = initial;
-  const firstMatch = matchAndTrim(src, tgt, current, trimFraction);
+  const firstMatch = matchAt(current);
+  let match = firstMatch;
   const initialRmse = firstMatch.trimmedRmse;
   let bestRmse = initialRmse;
   let bestInlierCount = firstMatch.srcInliers.length;
   let iterations = 0;
 
   for (let iter = 0; iter < maxIterations; iter += 1) {
-    const match = iter === 0 ? firstMatch : matchAndTrim(src, tgt, current, trimFraction);
     const solved = solveSim3(match.srcInliers, match.tgtInliers);
     if (!solved.ok) break;
 
-    const candidateMatch = matchAndTrim(src, tgt, solved.transform, trimFraction);
+    const candidateMatch = matchAt(solved.transform);
     iterations += 1;
 
     if (candidateMatch.trimmedRmse >= bestRmse) {
@@ -123,6 +194,7 @@ export function refineSim3Icp(
 
     const delta = bestRmse - candidateMatch.trimmedRmse;
     current = solved.transform;
+    match = candidateMatch;
     bestRmse = candidateMatch.trimmedRmse;
     bestInlierCount = candidateMatch.srcInliers.length;
 
