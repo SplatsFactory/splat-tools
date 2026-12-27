@@ -27,6 +27,7 @@ import {
 } from 'three/tsl';
 import type { SplatShading } from '../../splat/WebGPUSplatMesh';
 import type { BedMap } from './bedMap';
+import type { MovingWater } from './movingWater';
 import type { WaterSim } from './WaterSim';
 
 /** Which part of the scene a render pass draws. */
@@ -86,6 +87,13 @@ export class WaterShading {
   readonly overlap = uniform(0.05);
   /** Rough distance to whatever the water mirrors. */
   readonly mirrorReach = uniform(1.6);
+  /**
+   * Whether the view into the water also draws the ground next to it, and the surface ends where the
+   * ground comes through. A shallow pool needs both, or its shore is dark and follows the grid.
+   */
+  shallow = false;
+  /** Colors the splats that running water added. */
+  paint: MovingWater['paint'];
 
   readonly surfaceTexture: ReturnType<typeof texture>;
   readonly causticTexture: ReturnType<typeof texture>;
@@ -170,7 +178,7 @@ export class WaterShading {
         .and(dry)
         .or(this.pass.equal(WATER_PASS.mirror).and(sunk));
     },
-    shade: (world, color) => this.shade(world, color)
+    shade: (world, color) => this.shade(world, this.paint?.(world, color) ?? color)
   };
 
   shade(world: Vec3Node, color: Vec3Node): Vec3Node {
@@ -198,7 +206,9 @@ export class WaterShading {
       const covered = wet.and(upstream).and(world.y.lessThan(s.x.sub(0.02))).and(world.y.greaterThan(bedY.sub(0.015)));
       // The view into the water keeps a little more than what is under it, so a shore a few
       // millimeters deep still has a floor to show.
-      const near = inside.and(s.y.greaterThan(0.01)).and(world.y.lessThan(s.x.add(this.overlap)));
+      const near = this.shallow
+        ? inside.and(world.y.lessThan(max(s.x, this.level).add(this.overlap)))
+        : inside.and(s.y.greaterThan(0.01)).and(world.y.lessThan(s.x.add(this.overlap)));
       If(covered.and(isBelow.not()).or(isBelow.and(near.not())), () => {
         Discard();
       });
@@ -295,11 +305,18 @@ export function createSurfaceColor(shading: WaterShading, inputs: WaterSurfaceIn
     If(s.y.lessThan(0.02).or(shading.pastAt(uv).greaterThan(0)), () => {
       Discard();
     });
+    if (shading.shallow) {
+      If(s.x.lessThan(shading.causticAt(uv).y.add(0.0005)), () => {
+        Discard();
+      });
+    }
     const wind = vec3(0).toVar();
     If(shading.ripples.greaterThan(0), () => {
       wind.assign(windRipples(world.xz, shading.gravity).mul(shading.ripples));
     });
-    const n = normalize(vec3(s.z.add(wind.x).negate(), 1, s.w.add(wind.y).negate())).toVar();
+    // Rings on a pool this small are finer than its grid, which flattens them.
+    const steep = shading.shallow ? 2.4 : 1;
+    const n = normalize(vec3(s.z.mul(steep).add(wind.x).negate(), 1, s.w.mul(steep).add(wind.y).negate())).toVar();
     const toEye = normalize(cameraPosition.sub(world)).toVar();
     const facing = clamp(dot(n, toEye), 0.02, 1);
     const deep = lookDown(world, refract(toEye.negate(), n, float(0.75)), smoothstep(0.5, 1, s.y));
@@ -317,13 +334,22 @@ export function createSurfaceColor(shading: WaterShading, inputs: WaterSurfaceIn
       m.divAssign(7);
     });
     const skyColor = vec3(sky).mul(float(0.35).add(clamp(bounced.y, 0, 1).mul(0.65)));
-    const mirrored = m.xyz.add(skyColor.mul(float(1).sub(clamp(m.w, 0, 1))));
+    const mirrored = m.xyz.add(skyColor.mul(float(1).sub(clamp(m.w, 0, 1)))).toVar();
 
     const fresnel = float(0.02).add(float(0.98).mul(float(1).sub(facing).pow(5)));
-    const sparkle = max(dot(bounced, shading.sun), 0).pow(900).mul(14).mul(glint);
+    const sparkle = max(dot(bounced, shading.sun), 0).pow(900).mul(14).mul(glint).toVar();
     // A film a few millimeters deep neither bends nor mirrors much, so shores fade in softly.
     const depth = s.x.sub(shading.causticAt(clamp(uv, vec2(0), vec2(1))).y);
     const body = smoothstep(0.001, 0.012, depth);
+    if (shading.shallow) {
+      // Daylight from above the splat is far brighter than anything in it, and shows where rings
+      // lean. A step in a thin film is no ring.
+      const calm = smoothstep(0.008, 0.03, depth).mul(smoothstep(0.5, 0.25, length(s.zw)));
+      const flat = smoothstep(0.62, 0.95, toEye.y);
+      const leaning = max(smoothstep(0.62, 0.95, bounced.y).sub(flat), 0);
+      mirrored.addAssign(vec3(sky).mul(leaning.mul(calm).mul(8).add(flat.mul(smoothstep(0.01, 0.16, depth)).mul(3))));
+      sparkle.mulAssign(calm);
+    }
     return mix(deep, mirrored, fresnel.mul(body)).add(vec3(1, 0.95, 0.86).mul(sparkle).mul(body));
   });
 
