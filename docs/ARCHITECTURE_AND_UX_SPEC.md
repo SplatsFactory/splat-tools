@@ -260,7 +260,7 @@ Using the same zero-maintenance static-assets model already proven in `splat-fli
   - `/index.html`: `Cache-Control: public, max-age=0, must-revalidate`
 - **Security & WASM Threading Headers (`apps/hub/public/_headers`):**
   - `Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob: https://cloudflareinsights.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`
-  - `/view` has a policy of its own: no analytics hosts, `connect-src` with `https://assets.monroes.space/splat-assets/`, and `frame-ancestors https://monroes.space`. `_headers` goes by path alone, which is why the view is not a form of `/water?…`. Two rules for one address add up, so this one first takes the general policy off (`! Content-Security-Policy`).
+  - `/view` has a policy of its own: no analytics hosts, `connect-src` with `https://assets.monroes.space/splat-assets/`, and `frame-ancestors https://monroes.space https://www.monroes.space`, because the gallery answers at both. `_headers` goes by path alone, which is why the view is not a form of `/water?…`. Two rules for one address add up, so this one first takes the general policy off (`! Content-Security-Policy`).
   - `Cross-Origin-Opener-Policy: same-origin`
   - `Cross-Origin-Embedder-Policy: require-corp` *(enables `SharedArrayBuffer` for future multi-threaded WASM `.sog`/`.spz` codecs)*
   - `Referrer-Policy: no-referrer`

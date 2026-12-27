@@ -14,5 +14,5 @@
 # host, and it counts no visits: `no-transform` keeps Cloudflare from adding its counter.
 /view
   ! Content-Security-Policy
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob: https://assets.monroes.space/splat-assets/; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors https://monroes.space
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob: https://assets.monroes.space/splat-assets/; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors https://monroes.space https://www.monroes.space
   Cache-Control: public, max-age=0, must-revalidate, no-transform

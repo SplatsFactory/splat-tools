@@ -51,7 +51,7 @@ describe('address of the view for the gallery', () => {
     expect(all).toContain("frame-ancestors 'none'");
     expect(all).not.toContain('monroes.space');
     expect(view).toContain('! Content-Security-Policy\n');
-    expect(view).toMatch(/frame-ancestors https:\/\/monroes\.space\n/);
+    expect(view).toMatch(/frame-ancestors https:\/\/monroes\.space https:\/\/www\.monroes\.space\n/);
     expect(view).toContain(`connect-src 'self' blob: ${ASSETS};`);
     expect(view).toContain('no-transform');
   });
