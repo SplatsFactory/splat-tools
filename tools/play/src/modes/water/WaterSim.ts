@@ -73,6 +73,8 @@ export class WaterSim {
   ballCount = 0;
   /** Trace sunlight onto the bed. Off where the water is too murky to see it. */
   lightsBed = true;
+  /** Run caustic photon tracing every Nth frame (1 = every frame). */
+  causticEvery = 1;
 
   // Set from outside, read each step.
   targetLevel: number;
@@ -104,6 +106,8 @@ export class WaterSim {
   /** Which of the two depth buffers is current. */
   private front = 0;
   private breezeClock = 0;
+  private causticFrame = 0;
+  private resolvedLevel = NaN;
   private readonly gravity: number;
   private readonly openCells: number;
   private readonly breeze: number;
@@ -287,6 +291,8 @@ export class WaterSim {
 
   clear(): void {
     this.ballCount = 0;
+    this.resolvedLevel = NaN;
+    this.causticFrame = 0;
     const encoder = this.device.createCommandEncoder({ label: 'water-clear' });
     for (const buffer of this.owned) {
       if (buffer !== this.paramsBuffer && buffer.label !== 'water-bed') encoder.clearBuffer(buffer);
@@ -327,7 +333,12 @@ export class WaterSim {
     if (seconds > 0 && this.ballCount > 0) {
       encoder.copyBufferToBuffer(this.balls, 0, this.ballsBefore, 0, MAX_BALLS * BALL_FLOATS * 4);
     }
-    encoder.clearBuffer(this.landed);
+    const levelNow = Math.max(floorY, this.targetLevel);
+    const runCaustics =
+      this.lightsBed && (this.causticFrame === 0 || this.causticFrame % Math.max(1, this.causticEvery) === 0);
+    const runResolve = runCaustics || !(Math.abs(levelNow - this.resolvedLevel) <= 1e-4);
+    if (this.lightsBed) this.causticFrame++;
+    if (runCaustics) encoder.clearBuffer(this.landed);
 
     const pass = encoder.beginComputePass({ label: 'water', timestampWrites: timing });
     const run = (name: string, w: number, h: number) => {
@@ -350,8 +361,11 @@ export class WaterSim {
     }
     run('extend', gx, gz);
     run('publish', gx, gz);
-    if (this.lightsBed) run('photons', Math.ceil(this.photonCount[0] / 8), Math.ceil(this.photonCount[1] / 8));
-    run('resolve', Math.ceil(this.causticSize[0] / 8), Math.ceil(this.causticSize[1] / 8));
+    if (runCaustics) run('photons', Math.ceil(this.photonCount[0] / 8), Math.ceil(this.photonCount[1] / 8));
+    if (runResolve) {
+      run('resolve', Math.ceil(this.causticSize[0] / 8), Math.ceil(this.causticSize[1] / 8));
+      this.resolvedLevel = levelNow;
+    }
     pass.end();
   }
 

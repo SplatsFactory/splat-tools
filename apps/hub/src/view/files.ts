@@ -4,6 +4,7 @@ import type { OpenSplat } from '@splat-tools/ui';
 import { parseSplatFile } from '../../../../tools/play/src/splat/loaders';
 import { keepFlat } from '../../../../tools/play/src/splat/openSplat';
 import { isPacked, PackedSplat } from '../../../../tools/play/src/splat/packed';
+import { readDeviceHints, selectWaterBudget } from '../../../../tools/play/src/modes/water/waterQuality';
 import { ASSETS } from './address';
 
 /** How a file is shown when nobody has turned it, as in the hub. */
@@ -47,7 +48,8 @@ export async function openFiles(files: { readonly splat: string; readonly water:
   let scene;
   if (isPacked(bytes)) {
     // The version with its water taken out, like the dam. A file with one version has it as both.
-    const packed = new PackedSplat(name, 'dry');
+    const { maxPackedSplats } = selectWaterBudget(readDeviceHints());
+    const packed = new PackedSplat(name, 'dry', maxPackedSplats);
     packed.read(bytes);
     if (!packed.whole) throw new Error(MISSING);
     scene = packed.scene;

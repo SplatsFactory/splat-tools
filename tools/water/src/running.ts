@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { Vec3 } from '@splat-tools/contracts';
 import type { Look } from '@splat-tools/ui';
 import { WaterRun } from '../../play/src/modes/water/WaterRun';
+import { FULL_WATER_BUDGET, WaterQualityGovernor, type WaterQualityProfile, type WaterStartupBudget } from '../../play/src/modes/water/waterQuality';
 import type { BallKind } from '../../play/src/modes/water/WaterSim';
 import type { WaterSetup } from '../../play/src/modes/water/waterScenes';
 import type { SplatView } from '../../play/src/splat/SplatView';
@@ -22,6 +23,9 @@ export class Running {
   stirring = false;
 
   private readonly run: WaterRun;
+  private readonly governor: WaterQualityGovernor;
+  private readonly initialLevel: number;
+  private lastTickMs = 0;
   private press: { readonly x: number; readonly y: number; readonly id: number } | null = null;
 
   constructor(
@@ -32,11 +36,23 @@ export class Running {
     private readonly scale: number,
     /** Where to look from. Without it from where the water looks good. */
     look: Look | null,
-    onStep: () => void
+    onStep: () => void,
+    budget: WaterStartupBudget = FULL_WATER_BUDGET
   ) {
     view.lend();
-    this.run = new WaterRun(view.renderer, device, view.scene);
+    this.initialLevel = budget.initialLevel;
+    this.governor = new WaterQualityGovernor({ initialLevel: budget.initialLevel });
+    this.run = new WaterRun(view.renderer, device, view.scene, undefined, budget);
+    this.run.onSort = (ms, bytes, thread) => {
+      view.perf.add(thread === 'worker' ? 'sortWorker' : 'sort', ms);
+      view.perf.count('sorts');
+      view.perf.count('sortUploadBytes', bytes);
+    };
     this.run.show(setup);
+    this.applyProfile(this.governor.profile);
+    this.governor.warmup(performance.now());
+    view.splatCountOverride = () => this.run.activeSplatCount;
+    view.extraPerf = () => ({ qualityLevel: this.governor.currentLevel, qualityFloor: this.governor.floorLevel });
     const { bed, size: [w, d] } = this.run.sim;
     const span = Math.max(w, d);
     const target = setup.target ?? [bed.x0 + w / 2, bed.floorY + 0.3, bed.z0 + d / 2];
@@ -55,6 +71,12 @@ export class Running {
         camera.fov = fov;
         camera.updateProjectionMatrix();
       }
+      const now = performance.now();
+      if (this.lastTickMs > 0 && !this.run.paused && !document.hidden && !view.filming) {
+        const next = this.governor.sample(now - this.lastTickMs, now);
+        if (next) this.applyProfile(next);
+      }
+      this.lastTickMs = now;
       this.run.frame(dt, view.camera, width, height);
       onStep();
     };
@@ -68,6 +90,12 @@ export class Running {
   /** Runs on in more of the same splat. */
   grow(splat: GaussianSplatScene): void {
     this.run.draw(splat);
+    this.governor.warmup(performance.now());
+  }
+
+  private applyProfile(profile: WaterQualityProfile): void {
+    this.view.setQualityScale(profile.pixelScale, profile.maxPixelRatio, profile.maxPixels);
+    this.run.applyQuality(profile, profile.level <= this.initialLevel);
   }
 
   /** Where the camera stands, in the splat's own size. */
@@ -187,6 +215,9 @@ export class Running {
     canvas.removeEventListener('pointercancel', this.onUp);
     view.orbit.enabled = true;
     view.onStep = null;
+    view.splatCountOverride = null;
+    view.extraPerf = null;
+    view.setQualityScale(1, 2, Infinity);
     this.run.dispose();
     view.takeBack();
   }

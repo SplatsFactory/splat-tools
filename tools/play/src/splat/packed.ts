@@ -36,10 +36,14 @@ function readHeader(bytes: Uint8Array): Header | null {
  * in steps that each double what is there.
  */
 export class PackedSplat {
-  /** Whether all of it is in. */
+  /** Whether all requested steps are in. */
   whole = false;
+  /** Bytes from the start of the file needed to finish all requested steps, once the header is read. */
+  neededBytes: number | null = null;
   private header: Header | null = null;
+  private targetSteps = 0;
   private step = 0;
+  private readonly completedSteps: number[] = [];
   /** Rows read, and splats kept from them. */
   private row = 0;
   private count = 0;
@@ -51,7 +55,8 @@ export class PackedSplat {
 
   constructor(
     private readonly name: string,
-    private readonly version: Version
+    private readonly version: Version,
+    private readonly maxSplats = Infinity
   ) {}
 
   /** Takes in the steps that are complete by now. `bytes` is the file from its start. Returns how many splats there are. */
@@ -59,7 +64,18 @@ export class PackedSplat {
     if (!this.header) {
       this.header = readHeader(bytes);
       if (!this.header) return 0;
-      const all = this.header.steps.reduce((sum, [both, wet, dry]) => sum + both + (this.version === 'wet' ? wet : dry), 0);
+      let keepSteps = 0;
+      let all = 0;
+      let totalRows = 0;
+      for (const [both, wet, dry] of this.header.steps) {
+        const next = all + both + (this.version === 'wet' ? wet : dry);
+        if (keepSteps > 0 && next > this.maxSplats) break;
+        keepSteps++;
+        all = next;
+        totalRows += both + wet + dry;
+      }
+      this.targetSteps = keepSteps;
+      this.neededBytes = this.header.rows + totalRows * ROW;
       this.positions = new Float32Array(all * 3);
       this.scales = new Float32Array(all * 3);
       this.rotations = new Float32Array(all * 4);
@@ -67,14 +83,15 @@ export class PackedSplat {
       this.opacities = new Float32Array(all);
     }
     const { steps, rows } = this.header;
-    for (; this.step < steps.length; this.step++) {
+    for (; this.step < this.targetSteps; this.step++) {
       const [both, wet, dry] = steps[this.step];
       if (bytes.length < rows + (this.row + both + wet + dry) * ROW) break;
       this.take(bytes, both, true);
       this.take(bytes, wet, this.version === 'wet');
       this.take(bytes, dry, this.version === 'dry');
+      this.completedSteps.push(this.count);
     }
-    this.whole = this.step === steps.length;
+    this.whole = this.step === this.targetSteps;
     return this.count;
   }
 
@@ -133,7 +150,8 @@ export class PackedSplat {
       rotations: this.rotations.subarray(0, count * 4),
       colors: this.colors.subarray(0, count * 3),
       opacities: this.opacities.subarray(0, count),
-      bounds: computeSplatBounds(positions)
+      bounds: computeSplatBounds(positions),
+      steps: [...this.completedSteps]
     };
   }
 }

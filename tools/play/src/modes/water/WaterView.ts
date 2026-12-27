@@ -60,16 +60,24 @@ export interface WaterLook {
   readonly nearby?: GaussianSplatScene;
   /** Splats in the mirror image, from the front of the scene's list. A rippled lake needs few. */
   readonly mirrorSplats?: number;
+  /** Number of static scan splats before any appended moving-water splats. */
+  readonly staticCount?: number;
 }
 
-function firstSplats(scene: GaussianSplatScene, count = scene.count): GaussianSplatScene {
-  return count >= scene.count ? scene : { ...scene, count };
+function firstSplats(scene: GaussianSplatScene, count = scene.count, staticCount = scene.count): GaussianSplatScene {
+  const limit = Math.min(scene.count, count, staticCount);
+  return limit >= scene.count ? scene : { ...scene, count: limit };
 }
 
 /** Size of the mirror image relative to the screen. */
 const MIRROR_SCALE = 0.5;
 /** How much more than the screen the view into the water covers, since bent light looks past its edge. */
 const OVERSCAN = 1.2;
+
+function matricesEqual(a: Float32Array | readonly number[], b: readonly number[]): boolean {
+  for (let i = 0; i < 16; i++) if (Math.abs(a[i] - b[i]) > 1e-5) return false;
+  return true;
+}
 
 /**
  * Draws a splat scene with water in it.
@@ -83,6 +91,10 @@ export class WaterView {
   readonly group = new THREE.Group();
   readonly splats: WebGPUSplatMesh;
   readonly shading: WaterShading;
+  /** Runtime quality scales (1.0 / 0.5 / 1 match full quality). */
+  belowScale = 1;
+  mirrorScale = MIRROR_SCALE;
+  mirrorEvery = 1;
 
   private readonly mirrorSplats: WebGPUSplatMesh;
   /** What the view into a small pool draws instead of the whole scene. */
@@ -100,6 +112,12 @@ export class WaterView {
   private readonly stream: THREE.Mesh;
   private balls: THREE.Mesh | null = null;
   private clear = true;
+  private belowCleared = false;
+  private mirrorReady = false;
+  private lastMirrorLevel = NaN;
+  private lastMirrorOrder = -1;
+  private readonly lastMirrorVP = new Float32Array(16);
+  private mirrorFrame = 0;
   private skirtOn = false;
   private readonly savedColor = new THREE.Color();
 
@@ -107,14 +125,20 @@ export class WaterView {
     this.shading = new WaterShading(sim.surfaceMap, sim.causticMap);
     this.follow(look);
     this.splats = new WebGPUSplatMesh(sceneData, { ...options, shading: this.shading.splats });
-    this.mirrorSplats = new WebGPUSplatMesh(firstSplats(sceneData, look.mirrorSplats), { ...options, shading: this.shading.splats });
+    // Reflections only draw static scan splats above the water level, so they share the packed texture
+    // and use a minimal two-instruction clip shader without moving-water code.
+    this.mirrorSplats = new WebGPUSplatMesh(firstSplats(sceneData, look.mirrorSplats, look.staticCount), {
+      ...options,
+      sharedData: this.splats.sharedData,
+      shading: this.shading.mirrorSplats
+    });
     this.mirrorSplats.mesh.visible = false;
     this.coverWith(look.moving);
 
-    const target = () =>
-      new THREE.RenderTarget(16, 16, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: true });
-    this.below = target();
-    this.mirror = target();
+    const target = (w: number, h: number) =>
+      new THREE.RenderTarget(w, h, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: true });
+    this.below = target(4, 4);
+    this.mirror = target(16, 16);
     this.surfaceColor = createSurfaceColor(this.shading, {
       below: this.below.texture,
       mirror: this.mirror.texture,
@@ -151,7 +175,7 @@ export class WaterView {
   /** Every scene gets its own material, so this comes after each one. */
   private coverWith(moving: MovingWater | undefined): void {
     if (!moving?.cover) return;
-    for (const { material } of [this.splats, this.mirrorSplats]) material.opacityNode = moving.cover(material.opacityNode as Node<'float'>);
+    this.splats.material.opacityNode = moving.cover(this.splats.material.opacityNode as Node<'float'>);
   }
 
   private lookInto(nearby: GaussianSplatScene | undefined): void {
@@ -161,8 +185,7 @@ export class WaterView {
     }
     this.poolSplats = null;
     if (!nearby) return;
-    const { cull } = this.shading.splats;
-    this.poolSplats = new WebGPUSplatMesh(nearby, { ...this.options, shading: { cull, shade: (world, color) => this.shading.shade(world, color) } });
+    this.poolSplats = new WebGPUSplatMesh(nearby, { ...this.options, shading: this.shading.belowSplats });
     this.poolSplats.mesh.visible = false;
     this.group.add(this.poolSplats.mesh);
   }
@@ -171,7 +194,9 @@ export class WaterView {
   use(sim: WaterSim, look: WaterLook, sceneData?: GaussianSplatScene): void {
     const { shading } = this;
     shading.use(sim);
+    if (this.clear !== look.clear) this.belowCleared = false;
     this.clear = look.clear;
+    this.mirrorReady = false;
     shading.absorb.value.set(...look.absorb);
     shading.tint.value.set(...look.tint);
     shading.ripples.value = look.ripples;
@@ -190,7 +215,7 @@ export class WaterView {
       // Read when the material is built, so it has to be in place before the scene.
       this.follow(look);
       this.splats.setScene(sceneData);
-      this.mirrorSplats.setScene(firstSplats(sceneData, look.mirrorSplats));
+      this.mirrorSplats.setScene(firstSplats(sceneData, look.mirrorSplats, look.staticCount), this.splats.sharedData);
       this.coverWith(look.moving);
       this.lookInto(look.nearby);
     }
@@ -323,6 +348,26 @@ export class WaterView {
     return mesh;
   }
 
+  /** Adjusts runtime draw limits without rebuilding GPU textures or shaders. */
+  setQuality(opts: {
+    belowScale: number;
+    mirrorScale: number;
+    mirrorEvery: number;
+    maxRadiusPx: number;
+    scanLimit?: number;
+    tailStart?: number;
+    mirrorLimit?: number;
+  }): void {
+    this.belowScale = opts.belowScale;
+    this.mirrorScale = opts.mirrorScale;
+    this.mirrorEvery = Math.max(1, Math.round(opts.mirrorEvery));
+    this.splats.setMaxRadiusPx(opts.maxRadiusPx);
+    this.mirrorSplats.setMaxRadiusPx(opts.maxRadiusPx);
+    this.poolSplats?.setMaxRadiusPx(opts.maxRadiusPx);
+    if (opts.scanLimit !== undefined) this.splats.setDrawRange(opts.scanLimit, opts.tailStart);
+    if (opts.mirrorLimit !== undefined) this.mirrorSplats.setDrawRange(opts.mirrorLimit);
+  }
+
   /** Draws the two helper images and leaves everything ready for the normal frame. */
   render(
     renderer: WebGPURenderer,
@@ -334,9 +379,17 @@ export class WaterView {
   ): void {
     const w = Math.max(16, Math.round(width));
     const h = Math.max(16, Math.round(height));
-    if (this.below.width !== w || this.below.height !== h) {
-      this.below.setSize(w, h);
-      this.mirror.setSize(Math.max(8, Math.round(w * MIRROR_SCALE)), Math.max(8, Math.round(h * MIRROR_SCALE)));
+    const bw = this.clear ? Math.max(16, Math.round(w * this.belowScale)) : 4;
+    const bh = this.clear ? Math.max(16, Math.round(h * this.belowScale)) : 4;
+    if (this.below.width !== bw || this.below.height !== bh) {
+      this.below.setSize(bw, bh);
+      this.belowCleared = false;
+    }
+    const mw = Math.max(8, Math.round(w * this.mirrorScale));
+    const mh = Math.max(8, Math.round(h * this.mirrorScale));
+    if (this.mirror.width !== mw || this.mirror.height !== mh) {
+      this.mirror.setSize(mw, mh);
+      this.mirrorReady = false;
     }
     if (this.balls) {
       (this.balls.geometry as THREE.InstancedBufferGeometry).instanceCount = ballCount;
@@ -350,47 +403,72 @@ export class WaterView {
     wide.updateMatrixWorld(true);
     this.viewProjection.multiplyMatrices(wide.projectionMatrix, wide.matrixWorldInverse);
     const inside = this.poolSplats ?? this.splats;
-    inside.update(wide, w, h);
+    if (this.clear) inside.update(wide, bw, bh);
     this.aimMirror(camera);
-    this.mirrorSplats.update(this.mirrorCamera, this.mirror.width, this.mirror.height);
+    this.mirrorSplats.update(this.mirrorCamera, mw, mh);
 
-    const { background, backgroundNode } = scene as BackdropScene;
-    const alpha = renderer.getClearAlpha();
-    renderer.getClearColor(this.savedColor as never);
-    const streaming = this.stream.visible;
-    scene.background = null;
-    (scene as BackdropScene).backgroundNode = null;
-    renderer.setClearColor(0x000000, 0);
-    this.surface.visible = false;
-    this.skirt.visible = false;
-    this.stream.visible = false;
+    const level = this.shading.level.value;
+    const mirrorMoved =
+      !this.mirrorReady ||
+      ballCount > 0 ||
+      !(Math.abs(level - this.lastMirrorLevel) <= 1e-4) ||
+      this.mirrorSplats.orderVersion !== this.lastMirrorOrder ||
+      !matricesEqual(this.lastMirrorVP, this.mirrorViewProjection.elements);
+    const renderBelow = this.clear || !this.belowCleared;
+    const renderMirror =
+      !this.mirrorReady ||
+      (mirrorMoved && (this.mirrorEvery <= 1 || this.mirrorFrame % this.mirrorEvery === 0));
+    this.mirrorFrame++;
 
-    this.shading.pass.value = WATER_PASS.below;
-    this.splats.mesh.visible = false;
-    inside.mesh.visible = true;
-    renderer.setRenderTarget(this.below);
-    // Nothing shows through a murky lake, so its view into the water stays empty.
-    if (this.clear) renderer.render(scene, wide);
-    else renderer.clear();
-    // Same place and direction, so the splats keep their order; only the zoom goes back.
-    this.splats.update(camera, w, h);
+    if (renderBelow || renderMirror) {
+      const { background, backgroundNode } = scene as BackdropScene;
+      const alpha = renderer.getClearAlpha();
+      renderer.getClearColor(this.savedColor as never);
+      const streaming = this.stream.visible;
+      scene.background = null;
+      (scene as BackdropScene).backgroundNode = null;
+      renderer.setClearColor(0x000000, 0);
+      this.surface.visible = false;
+      this.skirt.visible = false;
+      this.stream.visible = false;
 
-    this.shading.pass.value = WATER_PASS.mirror;
-    inside.mesh.visible = false;
-    this.mirrorSplats.mesh.visible = true;
-    renderer.setRenderTarget(this.mirror);
-    renderer.render(scene, this.mirrorCamera);
+      if (renderBelow) {
+        this.shading.pass.value = WATER_PASS.below;
+        this.splats.mesh.visible = false;
+        inside.mesh.visible = true;
+        renderer.setRenderTarget(this.below);
+        // Nothing shows through a murky lake, so its 4×4 target is cleared once and skipped thereafter.
+        if (this.clear) renderer.render(scene, wide);
+        else renderer.clear();
+        this.belowCleared = true;
+        inside.mesh.visible = false;
+      }
 
-    renderer.setRenderTarget(null);
-    renderer.setClearColor(this.savedColor, alpha);
-    scene.background = background;
-    (scene as BackdropScene).backgroundNode = backgroundNode;
+      if (renderMirror) {
+        this.shading.pass.value = WATER_PASS.mirror;
+        this.splats.mesh.visible = false;
+        this.mirrorSplats.mesh.visible = true;
+        renderer.setRenderTarget(this.mirror);
+        renderer.render(scene, this.mirrorCamera);
+        this.mirrorSplats.mesh.visible = false;
+        this.mirrorReady = true;
+        this.lastMirrorLevel = level;
+        this.lastMirrorOrder = this.mirrorSplats.orderVersion;
+        this.lastMirrorVP.set(this.mirrorViewProjection.elements);
+      }
+
+      renderer.setRenderTarget(null);
+      renderer.setClearColor(this.savedColor, alpha);
+      scene.background = background;
+      (scene as BackdropScene).backgroundNode = backgroundNode;
+      this.surface.visible = true;
+      this.skirt.visible = this.skirtOn;
+      this.stream.visible = streaming;
+    }
+
     this.shading.pass.value = WATER_PASS.above;
-    this.mirrorSplats.mesh.visible = false;
     this.splats.mesh.visible = true;
-    this.surface.visible = true;
-    this.skirt.visible = this.skirtOn;
-    this.stream.visible = streaming;
+    this.splats.update(camera, w, h);
   }
 
   /** Places the second camera under the water, looking up at what the surface reflects. */

@@ -181,6 +181,57 @@ export class WaterShading {
     shade: (world, color) => this.shade(world, this.paint?.(world, color) ?? color)
   };
 
+  /** Dedicated mirror-pass shading: only clips below the still water level, with zero texture lookups. */
+  readonly mirrorSplats: SplatShading = {
+    cull: (center, reach) => center.y.add(reach).lessThan(this.level),
+    shade: (world, color) => {
+      If(world.y.lessThan(this.level), () => {
+        Discard();
+      });
+      return color;
+    }
+  };
+
+  /** Dedicated below-pass shading for a shallow pool's nearby splats: skips unused above/past lookups. */
+  readonly belowSplats: SplatShading = {
+    cull: (center, reach) => {
+      const lowest = center.y.sub(reach);
+      const from = this.region.xy.sub(reach);
+      const to = this.region.xy.add(this.region.zw).add(reach);
+      const outside = center.x.lessThan(from.x).or(center.z.lessThan(from.y)).or(center.x.greaterThan(to.x)).or(center.z.greaterThan(to.y));
+      return lowest.greaterThan(this.crest).or(outside);
+    },
+    shade: (world, color) => this.shadeBelow(world, color)
+  };
+
+  shadeBelow(world: Vec3Node, color: Vec3Node): Vec3Node {
+    const out = color.toVar();
+    If(world.y.lessThan(this.crest), () => {
+      const uv = this.uvAt(world.xz).toVar();
+      const inside = uv.x
+        .greaterThan(0)
+        .and(uv.y.greaterThan(0))
+        .and(uv.x.lessThan(1))
+        .and(uv.y.lessThan(1));
+      If(inside, () => {
+        const s = this.surfaceAt(uv).toVar();
+        const near = this.shallow
+          ? world.y.lessThan(max(s.x, this.level).add(this.overlap))
+          : s.y.greaterThan(0.01).and(world.y.lessThan(s.x.add(this.overlap)));
+        If(near, () => {
+          out.assign(this.underwater(world, color, s.x));
+        }).Else(() => {
+          Discard();
+        });
+      }).Else(() => {
+        Discard();
+      });
+    }).Else(() => {
+      Discard();
+    });
+    return out;
+  }
+
   shade(world: Vec3Node, color: Vec3Node): Vec3Node {
     const out = color.toVar();
     const isBelow = this.pass.equal(WATER_PASS.below);
@@ -195,25 +246,32 @@ export class WaterShading {
         .and(uv.y.greaterThan(0))
         .and(uv.x.lessThan(1))
         .and(uv.y.lessThan(1));
-      const s = this.surfaceAt(uv).toVar();
-      const wet = inside.and(s.y.greaterThan(0.5));
-      // Near the shore the scene keeps drawing just under the surface. The surface hides it wherever
-      // it is drawn, so the two never leave a gap between them.
-      // Points under the floor stay too: seen from the dry side there is no water in front of them,
-      // and from above the surface hides them anyway.
-      const bedY = this.causticAt(uv).y;
-      const upstream = this.pastAt(uv).lessThan(this.lipBand.negate());
-      const covered = wet.and(upstream).and(world.y.lessThan(s.x.sub(0.02))).and(world.y.greaterThan(bedY.sub(0.015)));
-      // The view into the water keeps a little more than what is under it, so a shore a few
-      // millimeters deep still has a floor to show.
-      const near = this.shallow
-        ? inside.and(world.y.lessThan(max(s.x, this.level).add(this.overlap)))
-        : inside.and(s.y.greaterThan(0.01)).and(world.y.lessThan(s.x.add(this.overlap)));
-      If(covered.and(isBelow.not()).or(isBelow.and(near.not())), () => {
+      If(inside, () => {
+        const s = this.surfaceAt(uv).toVar();
+        If(isBelow, () => {
+          const near = this.shallow
+            ? world.y.lessThan(max(s.x, this.level).add(this.overlap))
+            : s.y.greaterThan(0.01).and(world.y.lessThan(s.x.add(this.overlap)));
+          If(near, () => {
+            out.assign(this.underwater(world, color, s.x));
+          }).Else(() => {
+            Discard();
+          });
+        }).ElseIf(s.y.greaterThan(0.5), () => {
+          // Near the shore the scene keeps drawing just under the surface. The surface hides it wherever
+          // it is drawn, so the two never leave a gap between them.
+          // Points under the floor stay too: seen from the dry side there is no water in front of them,
+          // and from above the surface hides them anyway.
+          If(world.y.lessThan(s.x.sub(0.02)), () => {
+            const bedY = this.causticAt(uv).y;
+            const upstream = this.pastAt(uv).lessThan(this.lipBand.negate());
+            If(upstream.and(world.y.greaterThan(bedY.sub(0.015))), () => {
+              Discard();
+            });
+          });
+        });
+      }).ElseIf(isBelow, () => {
         Discard();
-      });
-      If(isBelow, () => {
-        out.assign(this.underwater(world, color, s.x));
       });
     }).ElseIf(isBelow, () => {
       Discard();

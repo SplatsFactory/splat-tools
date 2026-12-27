@@ -36,6 +36,24 @@ describe('sortSplatOrder', () => {
     }
   });
 
+  it('sorts a prefix plus an appended moving tail without touching the skipped middle', () => {
+    const scene = makeScene(120, 7);
+    const forward: [number, number, number] = [0, 0, -1];
+    const cam: [number, number, number] = [0, 0, 8];
+    const order = new Uint32Array(scene.count);
+    const active = sortSplatOrder(scene.positions, scene.count, forward, cam, createSplatOrderScratch(scene.count), order, 40, 100);
+    expect(active).toBe(60);
+    const kept = [...order.subarray(0, active)];
+    expect(new Set(kept).size).toBe(60);
+    for (const idx of kept) expect(idx < 40 || idx >= 100).toBe(true);
+    const bucket = 30 / 65535;
+    for (let i = 1; i < active; i++) {
+      expect(depthOf(scene.positions, kept[i - 1], forward, cam)).toBeGreaterThanOrEqual(
+        depthOf(scene.positions, kept[i], forward, cam) - bucket
+      );
+    }
+  });
+
   it('keeps the original order for splats at the same depth', () => {
     const positions = new Float32Array([0, 0, -3, 0, 0, -1, 5, 5, -3, 0, 0, -2]);
     const order = new Uint32Array(4);

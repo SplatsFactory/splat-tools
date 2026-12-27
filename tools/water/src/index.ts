@@ -35,6 +35,7 @@ import {
   type ToolHost
 } from '@splat-tools/ui';
 import { fileWaterSetup, waterScale } from '../../play/src/modes/water/fileWater';
+import { readDeviceHints, selectWaterBudget, type WaterStartupBudget } from '../../play/src/modes/water/waterQuality';
 import { customWaterSetup, exampleWater, type WaterSetup } from '../../play/src/modes/water/waterScenes';
 import { isTurned, loadFlat } from '../../play/src/splat/openSplat';
 import { SplatView } from '../../play/src/splat/SplatView';
@@ -81,7 +82,15 @@ const breathe = () => new Promise((done) => setTimeout(done, 30));
 export function mountWater(root: HTMLElement, host: ToolHost): Page {
   const splat = host.splat!;
   const frame = new Frame(root, { panel: PANEL, bar: row('Pause', 'Reset'), view: '<canvas class="wt-marks"></canvas>' }, { press, slide });
-  const view = new SplatView(frame.stage, frame.view, frame.canvas);
+  const view = new SplatView(frame.stage, frame.view, frame.canvas, { splatsOnly: true });
+  view.onDeviceLost = () => {
+    if (gone) return;
+    turns++;
+    stop();
+    const message = 'The graphics device stopped. Reload the page to try again.';
+    fail(message);
+    host.onStart?.(new Error(message));
+  };
 
   let gone = false;
   /** Counts what was started, so something slow cannot replace something newer. */
@@ -273,18 +282,20 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
    * What runs: the water that was marked, else the water the example is known for, else a flood over the floor.
    * `onPart` gets it early, with what there is of a splat that is still loading.
    */
-  async function choose(onPart: (part: Chosen) => void): Promise<Chosen> {
-    const chosen = await chooseWater(onPart);
+  async function choose(onPart: (part: Chosen) => void, maxSplats: number): Promise<Chosen> {
+    const chosen = await chooseWater(onPart, maxSplats);
     const sky = splat.file && skyColor(await loadFlat(splat));
     return sky ? { ...chosen, setup: { ...chosen.setup, sky, outdoors: true } } : chosen;
   }
 
-  async function chooseWater(onPart: (part: Chosen) => void): Promise<Chosen> {
+  async function chooseWater(onPart: (part: Chosen) => void, maxSplats: number): Promise<Chosen> {
     const it = body();
     if (!it) {
       // An example is no longer itself once another splat was merged into it. A new sky does no harm.
       const itself = !isTurned(splat) && (!splat.file || splat.work.sky?.applied);
-      const known = itself ? await exampleWater(splat, splat.file ? undefined : (setup) => onPart({ setup, scale: 1 })) : null;
+      const known = itself
+        ? await exampleWater(splat, splat.file ? undefined : (setup) => onPart({ setup, scale: 1 }), maxSplats)
+        : null;
       if (known) return { setup: known, scale: 1 };
     }
     shown ??= await showOpen(splat);
@@ -313,20 +324,29 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
       throw new Error('Running water needs WebGPU: Chrome, or Safari 26 and later.');
     }
     const { device } = view;
+    const budget: WaterStartupBudget = selectWaterBudget(readDeviceHints(device));
     let begun = false;
     const begin = ({ setup, scale }: Chosen) => {
       if (gone || mine !== turns) return;
       if (begun) return running?.grow(setup.scene);
       stop();
-      running = new Running(view, device, setup, scale, look, () => {
-        if (performance.now() - told > 250) status();
-      });
+      running = new Running(
+        view,
+        device,
+        setup,
+        scale,
+        look,
+        () => {
+          if (performance.now() - told > 250) status();
+        },
+        budget
+      );
       placed = true;
       begun = true;
       refresh();
       host.onStart?.();
     };
-    const chosen = await choose(begin);
+    const chosen = await choose(begin, budget.maxPackedSplats);
     if (gone || mine !== turns) return;
     if (!begun) {
       say('Filling…');
