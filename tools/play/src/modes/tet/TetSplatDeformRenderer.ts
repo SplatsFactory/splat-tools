@@ -13,6 +13,8 @@ export interface TetSplatRenderOptions {
   splatScale?: number;
   useCovDeform?: boolean;
   strainHeatmapMix?: number;
+  /** Blend in screen colors, as splats are trained, for a renderer that writes them out unchanged. */
+  screenColors?: boolean;
 }
 
 const deformPipelineCache = new WeakMap<GPUDevice, GPUComputePipeline>();
@@ -187,7 +189,7 @@ export class TetSplatDeformRenderer {
     this.deformUniformU32[36] = this.splatCount;
     this.deformUniformU32[37] = this.paddedCount;
     this.deformUniformU32[38] = vertOffset;
-    this.deformUniformU32[39] = useCovDeform ? 1 : 0;
+    this.deformUniformU32[39] = (useCovDeform ? 1 : 0) | (options.screenColors ? 2 : 0);
 
     this.deformUniformF32[40] = options.splatScale ?? 1.0;
     this.deformUniformF32[41] = options.strainHeatmapMix ?? 0.0;

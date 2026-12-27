@@ -5,6 +5,7 @@ import {
   type GrabHandle,
   type SoftBody
 } from 'nedo-web-sim';
+import { paint } from './studio';
 import type { TetCageData } from './types';
 
 export interface TetGrabStartResult {
@@ -39,7 +40,7 @@ export class SoftBodyGrabController {
   private readonly lineMat: THREE.LineBasicMaterial;
   private readonly linePositions = new Float32Array(6);
 
-  constructor(body: SoftBody, cage: TetCageData) {
+  constructor(body: SoftBody, cage: TetCageData, screenColors = false) {
     this.body = body;
     const topo = buildTetTopology(cage.positions, cage.tetrahedra);
     this.surfaceFaces = topo.surfaceFaces;
@@ -49,18 +50,23 @@ export class SoftBodyGrabController {
     const sphereGeo = new THREE.SphereGeometry(0.016, 14, 14);
     this.anchorMesh = new THREE.Mesh(
       sphereGeo,
-      new THREE.MeshBasicMaterial({ color: 0xf472b6 })
+      new THREE.MeshBasicMaterial({ color: paint(0xf472b6, screenColors) })
     );
     this.targetMesh = new THREE.Mesh(
       sphereGeo,
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+      new THREE.MeshBasicMaterial({ color: paint(0x38bdf8, screenColors) })
     );
     this.lineGeo = new THREE.BufferGeometry();
     this.lineGeo.setAttribute('position', new THREE.BufferAttribute(this.linePositions, 3));
-    this.lineMat = new THREE.LineBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.85 });
+    this.lineMat = new THREE.LineBasicMaterial({ color: paint(0x7dd3fc, screenColors), transparent: true, opacity: 0.85 });
     const line = new THREE.Line(this.lineGeo, this.lineMat);
     this.gizmoGroup.add(this.anchorMesh, this.targetMesh, line);
     this.gizmoGroup.visible = false;
+  }
+
+  /** Where the cage was a frame or two ago, read back from the GPU. */
+  get positions(): Float32Array {
+    return this.livePositions;
   }
 
   get isGrabbing(): boolean {
