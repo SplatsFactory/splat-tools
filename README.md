@@ -16,8 +16,8 @@ See [docs/ARCHITECTURE_AND_UX_SPEC.md](docs/ARCHITECTURE_AND_UX_SPEC.md) for the
 - `tools/collision`: **Collision** builds a solid shell around a splat, with patches and shapes added by hand, and drops balls on it.
 - `tools/water`: **Water** runs real water in a splat. Edit Water finds a lake from one click, then lets you correct its outline, spill edge, source and dry patches.
 - `tools/play`: **Cloth** and **Squish**, and the WebGPU view that every page but Merge draws with. Squish lifts the main object off its ground and makes it soft.
-- `tools/flight`: **Camera** draws a camera path and flies it.
-- `tools/flight-cli`: Node CLI and local editors that check a camera path and record it frame by frame to MP4/WebM. Not part of the website. See its [README](tools/flight-cli/README.md).
+- `tools/flight`: **Camera** makes a camera path: drawn on a map, flown with keyboard and mouse, or through views you place one by one. Then it rides along it.
+- `tools/flight-cli`: Node CLI and local editors that check a drawn camera path and record it frame by frame to MP4/WebM. Not part of the website. See its [README](tools/flight-cli/README.md).
 
 `?scene=dam|sr22|bear|atelier` on any page opens an example. `?perf=1` shows frame and sort timings, and `?aa=1` forces antialiasing on a high-density display. The old addresses `/physics`, `/colliders`, `/flight`, `/inspect` and `/play?mode=…` lead to the new pages.
 

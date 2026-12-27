@@ -5,7 +5,7 @@ import {
   type ColliderEntryV1,
   type Quat4
 } from './colliders';
-import type { FlightDocumentV1, ScalarProfile } from './flight';
+import type { DrawnFlightV1, ScalarProfile } from './flight';
 import type { Vec2, Vec3 } from './math';
 
 export interface PointClearanceResult {
@@ -406,7 +406,7 @@ function sampleScalarProfile(profile: ScalarProfile, s: number): number {
   return sorted[0][1];
 }
 
-function sampleClosedTrackXZ(flight: FlightDocumentV1, s: number): Vec2 {
+function sampleClosedTrackXZ(flight: DrawnFlightV1, s: number): Vec2 {
   const track = flight.track;
   if ('circle' in track) {
     const { center, radius, startDeg = 0, clockwise = false } = track.circle;
@@ -448,27 +448,45 @@ function sampleClosedTrackXZ(flight: FlightDocumentV1, s: number): Vec2 {
  * camera clipping through floors, walls, aircraft wings, or fitted trimesh hulls.
  */
 export function evaluateFlightClearance(
-  flight: FlightDocumentV1,
+  flight: DrawnFlightV1,
   colliders: ColliderDocumentV1,
-  options?: { minClearance?: number; samples?: number }
+  options?: ClearanceOptions
+): FlightClearanceReport {
+  const groundPlane = colliders.colliders.find((c) => c.kind === 'plane');
+  const groundY = groundPlane ? groundPlane.position[1] : 0;
+  return evaluatePathClearance(
+    (s) => {
+      const [x, z] = sampleClosedTrackXZ(flight, s);
+      const rawH = flight.height.profile
+        ? sampleScalarProfile(flight.height.profile, s)
+        : (flight.height.value ?? 1.5);
+      return [x, flight.height.mode === 'aboveGround' ? groundY + rawH : rawH, z];
+    },
+    colliders,
+    options
+  );
+}
+
+export interface ClearanceOptions {
+  minClearance?: number;
+  samples?: number;
+}
+
+/** The same for any path. `positionAt` says where the camera is, from 0 to 1. */
+export function evaluatePathClearance(
+  positionAt: (s: number) => Vec3,
+  colliders: ColliderDocumentV1,
+  options?: ClearanceOptions
 ): FlightClearanceReport {
   const minClearance = Math.max(0, options?.minClearance ?? 0.35);
   const samples = Math.max(8, Math.round(options?.samples ?? 120));
-
-  const groundPlane = colliders.colliders.find((c) => c.kind === 'plane');
-  const groundY = groundPlane ? groundPlane.position[1] : 0;
 
   const violations: FlightClearanceViolation[] = [];
   let minFound = Infinity;
 
   for (let i = 0; i < samples; i++) {
     const s = i / samples;
-    const [x, z] = sampleClosedTrackXZ(flight, s);
-    const rawH = flight.height.profile
-      ? sampleScalarProfile(flight.height.profile, s)
-      : (flight.height.value ?? 1.5);
-    const y = flight.height.mode === 'aboveGround' ? groundY + rawH : rawH;
-    const point: Vec3 = [x, y, z];
+    const point = positionAt(s);
     const res = queryPointClearance(point, colliders);
     if (res.clearance < minFound) minFound = res.clearance;
     if (res.clearance < minClearance && res.nearestColliderId) {

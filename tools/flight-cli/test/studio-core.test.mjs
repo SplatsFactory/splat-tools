@@ -20,6 +20,14 @@ const orbit = (over = {}) => ({ version: 1, name: 'round-the-box', duration: 20,
   height: { mode: 'absolute', value: 2 }, look: { mode: 'subject', target: [3, 1.5, 0] }, ...over });
 const ahead = (over = {}) => orbit({ look: { mode: 'ahead', lead: 0.12, pitch: -8 }, ...over });
 
+test('a path through views from the Camera page is refused in one clear sentence', () => {
+  const view = (at, x) => ({ at, eye: [x, 1, 0], target: [x, 1, -4] });
+  const { ok, errors } = validateFlight({ version: 1, duration: 8, fov: 55, track: { views: [view(0, 0), view(1, 3)], closed: false } });
+  assert.equal(ok, false);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /Camera page.*Record/);
+});
+
 test('curves: the first handle on a flat curve keeps the loop closed, and edits stay valid flights', () => {
   const doc = ahead();
   assert.equal(CURVES.height.editable(doc), true);

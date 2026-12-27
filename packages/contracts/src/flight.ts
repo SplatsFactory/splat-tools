@@ -2,9 +2,26 @@ import { isFiniteNumber, isVec2, isVec3, type ValidationResult, type Vec2, type 
 
 export type ScalarProfile = Array<[number, number]>;
 
+/** A line drawn on the map from above. It always closes. */
 export type FlightTrack =
   | { points: Vec2[]; closed: true }
   | { circle: { center: Vec2; radius: number; startDeg?: number; clockwise?: boolean } };
+
+/** Where the camera stands, and a spot it looks at from there. */
+export interface FlightView {
+  /** How far along the path this is, from 0 to 1. */
+  at: number;
+  eye: Vec3;
+  target: Vec3;
+}
+
+/** A path through views that were placed one by one, or flown by hand. It need not close. */
+export interface FlightViewTrack {
+  views: FlightView[];
+  closed: boolean;
+  /** Nobody chose these views one by one: they are what is left of a flight. */
+  flown?: true;
+}
 
 export interface FlightHeight {
   mode: 'aboveGround' | 'absolute';
@@ -29,21 +46,36 @@ export interface FlightSpeed {
   slow?: FlightSlowZone[];
 }
 
-export interface FlightDocumentV1 {
+interface FlightBase {
   version: 1;
   name?: string;
   duration: number;
   fps?: number;
   size?: [number, number];
   fov?: number | ScalarProfile;
-  track: FlightTrack;
-  height: FlightHeight;
-  look?: FlightLook;
-  speed?: FlightSpeed;
   emptyBackground?: boolean;
   limits?: Record<string, number>;
   [noteKey: `_${string}`]: unknown;
 }
+
+export interface DrawnFlightV1 extends FlightBase {
+  track: FlightTrack;
+  height: FlightHeight;
+  look?: FlightLook;
+  speed?: FlightSpeed;
+}
+
+/** Its views already say how high the camera is, where it looks and how fast it goes. */
+export interface ViewFlightV1 extends FlightBase {
+  track: FlightViewTrack;
+  height?: undefined;
+  look?: undefined;
+  speed?: undefined;
+}
+
+export type FlightDocumentV1 = DrawnFlightV1 | ViewFlightV1;
+
+export const hasViews = (flight: FlightDocumentV1): flight is ViewFlightV1 => 'views' in flight.track;
 
 const KNOWN_TOP_LEVEL_KEYS = new Set([
   'version',
@@ -79,6 +111,25 @@ function validateProfile(
     const [s, v] = entry;
     if (s < 0 || s >= 1) errors.push(`${where}[${i}][0]: s must be in [0, 1)`);
     if (v < minVal || v > maxVal) errors.push(`${where}[${i}][1]: value must be in [${minVal}, ${maxVal}]`);
+  });
+}
+
+function validateViews({ views, closed, flown }: Record<string, unknown>, errors: string[]): void {
+  if (typeof closed !== 'boolean') errors.push('track.closed: expected boolean');
+  if (flown !== undefined && flown !== true) errors.push('track.flown: expected true or nothing');
+  if (!Array.isArray(views) || views.length < 1) {
+    errors.push('track.views: expected at least 1 view');
+    return;
+  }
+  let before = -Infinity;
+  views.forEach((view, i) => {
+    const { at, eye, target } = (view ?? {}) as Record<string, unknown>;
+    if (!isFiniteNumber(at) || at < 0 || at > 1 || at <= before) {
+      errors.push(`track.views[${i}].at: expected a number from 0 to 1, larger than the one before`);
+    } else before = at;
+    if (!isVec3(eye) || !isVec3(target) || eye.every((v, k) => v === target[k])) {
+      errors.push(`track.views[${i}]: expected eye and target as two different [x, y, z]`);
+    }
   });
 }
 
@@ -135,13 +186,22 @@ export function validateFlightDocument(input: unknown): ValidationResult<FlightD
 
   // Track
   const track = doc.track as Record<string, unknown> | undefined;
+  const views = track && typeof track === 'object' && track.views !== undefined;
   if (!track || typeof track !== 'object') {
     errors.push('track: required');
+  } else if (views) {
+    if (track.points !== undefined || track.circle !== undefined) {
+      errors.push('track: must specify exactly one of "points", "circle" or "views"');
+    }
+    validateViews(track, errors);
+    for (const key of ['height', 'look', 'speed']) {
+      if (doc[key] !== undefined) errors.push(`${key}: a path through views has none of its own`);
+    }
   } else {
     const hasPoints = track.points !== undefined;
     const hasCircle = track.circle !== undefined;
     if (hasPoints === hasCircle) {
-      errors.push('track: must specify exactly one of "points" or "circle"');
+      errors.push('track: must specify exactly one of "points", "circle" or "views"');
     } else if (hasPoints) {
       if (!Array.isArray(track.points) || track.points.length < 3 || !track.points.every(isVec2)) {
         errors.push('track.points: expected at least 3 [x, z] points');
@@ -159,7 +219,9 @@ export function validateFlightDocument(input: unknown): ValidationResult<FlightD
 
   // Height
   const height = doc.height as Record<string, unknown> | undefined;
-  if (!height || typeof height !== 'object') {
+  if (views) {
+    // Every view has its own.
+  } else if (!height || typeof height !== 'object') {
     errors.push('height: required');
   } else {
     if (height.mode !== 'aboveGround' && height.mode !== 'absolute') {
@@ -180,7 +242,7 @@ export function validateFlightDocument(input: unknown): ValidationResult<FlightD
   }
 
   // Look
-  if (doc.look !== undefined) {
+  if (doc.look !== undefined && !views) {
     const look = doc.look as Record<string, unknown>;
     if (!look || typeof look !== 'object') {
       errors.push('look: expected object');
@@ -227,7 +289,7 @@ export function validateFlightDocument(input: unknown): ValidationResult<FlightD
   }
 
   // Speed
-  if (doc.speed !== undefined) {
+  if (doc.speed !== undefined && !views) {
     const speed = doc.speed as Record<string, unknown>;
     if (!speed || typeof speed !== 'object' || speed.mode !== 'constant') {
       errors.push('speed.mode: expected "constant"');

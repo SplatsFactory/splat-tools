@@ -26,3 +26,11 @@
     display: none;
   }
 }
+
+/* Flying takes a keyboard. */
+@media (hover: none) and (pointer: coarse) {
+  .ui-stage [data-action='Fly']:not(.flown),
+  .ui-stage [data-way='fly'] {
+    display: none;
+  }
+}
