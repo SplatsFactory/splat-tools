@@ -49,6 +49,9 @@ const TOP_KEYS = ['version', 'name', 'duration', 'fps', 'size', 'fov', 'track', 
 export function validateFlight(obj) {
   const errors = [], err = m => errors.push(m);
   if (!isObj(obj)) return { ok: false, errors: [`flight: expected a JSON object, got ${show(obj)}`] };
+  if (isObj(obj.track) && obj.track.views !== undefined) {
+    return { ok: false, errors: ['track.views: this path was flown, or made from placed views, on the Camera page. This tool only knows paths drawn on the map. Film it with Record on that page'] };
+  }
 
   const unknown = (o, allowed, where) => {
     for (const k of Object.keys(o)) if (!allowed.includes(k) && !(where === '' && k.startsWith('_'))) {

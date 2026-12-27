@@ -1,6 +1,6 @@
 import type { OpenSplat } from '@splat-tools/ui';
-import { getDemoFile, getDemoScan } from '../../splat/demoScenes';
-import { DAM_WITHOUT_WATER, loadFlat } from '../../splat/openSplat';
+import { getDemoFile, getPackedSplat } from '../../splat/demoScenes';
+import { DAM, loadFlat } from '../../splat/openSplat';
 import type { GaussianSplatScene } from '../../splat/types';
 import { DAM_CREST, DAM_LAKE, DAM_METERS_PER_UNIT } from './damScene';
 import type { LakeShape } from './shoreBed';
@@ -53,8 +53,8 @@ export interface WaterSetup {
 
 const DAYLIGHT: Triple = [0.6, 0.76, 0.98];
 
-/** The water each example is known for, or null for a splat that has none of its own. */
-export async function exampleWater(splat: OpenSplat): Promise<WaterSetup | null> {
+/** The water each example is known for, or null for a splat that has none of its own. `onPart` gets it with what there is of the splat so far. */
+export async function exampleWater(splat: OpenSplat, onPart?: (setup: WaterSetup) => void): Promise<WaterSetup | null> {
   const { id, name } = splat;
   if (id === 'atelier') {
     return {
@@ -70,9 +70,7 @@ export async function exampleWater(splat: OpenSplat): Promise<WaterSetup | null>
     };
   }
   if (id === 'dam') {
-    const scene = await getDemoScan(DAM_WITHOUT_WATER, name);
-    if (!scene) throw new Error(`${name} could not be loaded. Check the connection.`);
-    return {
+    const setup = (scene: GaussianSplatScene): WaterSetup => ({
       name,
       scene,
       depth: 0.6,
@@ -89,7 +87,8 @@ export async function exampleWater(splat: OpenSplat): Promise<WaterSetup | null>
       lake: DAM_LAKE,
       lipY: DAM_CREST.y,
       dropAt: [-0.3, -3.4]
-    };
+    });
+    return setup(await getPackedSplat(DAM, name, 'dry', onPart && ((part) => onPart(setup(part)))));
   }
   if (id === 'spring') {
     const [scene, heights] = await Promise.all([loadFlat(splat), getDemoFile('cedar-spring.beds')]);

@@ -260,19 +260,27 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
     return look;
   }
 
-  /** What runs: the water that was marked, else the water the example is known for, else a flood over the floor. */
-  async function choose(): Promise<{ setup: WaterSetup; scale: number }> {
-    const chosen = await chooseWater();
+  interface Chosen {
+    readonly setup: WaterSetup;
+    readonly scale: number;
+  }
+
+  /**
+   * What runs: the water that was marked, else the water the example is known for, else a flood over the floor.
+   * `onPart` gets it early, with what there is of a splat that is still loading.
+   */
+  async function choose(onPart: (part: Chosen) => void): Promise<Chosen> {
+    const chosen = await chooseWater(onPart);
     const sky = splat.file && skyColor(await loadFlat(splat));
     return sky ? { ...chosen, setup: { ...chosen.setup, sky, outdoors: true } } : chosen;
   }
 
-  async function chooseWater(): Promise<{ setup: WaterSetup; scale: number }> {
+  async function chooseWater(onPart: (part: Chosen) => void): Promise<Chosen> {
     const it = body();
     if (!it) {
       // An example is no longer itself once another splat was merged into it. A new sky does no harm.
       const itself = !isTurned(splat) && (!splat.file || splat.work.sky?.applied);
-      const known = itself ? await exampleWater(splat) : null;
+      const known = itself ? await exampleWater(splat, splat.file ? undefined : (setup) => onPart({ setup, scale: 1 })) : null;
       if (known) return { setup: known, scale: 1 };
     }
     shown ??= await showOpen(splat);
@@ -299,16 +307,26 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
       view.open(shown, look);
       throw new Error('Running water needs WebGPU: Chrome, or Safari 26 and later.');
     }
-    const { setup, scale } = await choose();
+    const { device } = view;
+    let begun = false;
+    const begin = ({ setup, scale }: Chosen) => {
+      if (gone || mine !== turns) return;
+      if (begun) return running?.grow(setup.scene);
+      stop();
+      running = new Running(view, device, setup, scale, look, () => {
+        if (performance.now() - told > 250) status();
+      });
+      begun = true;
+      refresh();
+    };
+    const chosen = await choose(begin);
     if (gone || mine !== turns) return;
-    say('Filling…');
-    await breathe();
-    if (gone || mine !== turns) return;
-    stop();
-    running = new Running(view, view.device, setup, scale, look, () => {
-      if (performance.now() - told > 250) status();
-    });
-    say('');
+    if (!begun) {
+      say('Filling…');
+      await breathe();
+    }
+    begin(chosen);
+    if (!gone && mine === turns) say('');
   }
 
   async function edit(): Promise<void> {

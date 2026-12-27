@@ -1,6 +1,6 @@
 # Flight CLI
 
-The command-line half of [`/flight`](https://tools.monroes.space/flight), formerly the `splat-flight` repo. The website draws and flies a path in the browser; this renders every frame and encodes a finished loop. Both use the same `.flight.json`.
+The command-line half of [`/flight`](https://tools.monroes.space/flight), formerly the `splat-flight` repo. The website draws and flies a path in the browser; this renders every frame and encodes a finished loop. Both use the same `.flight.json`, except that only the website knows paths that were flown by hand or made from placed views.
 
 Draw a camera path through a Gaussian splat on a map, check it from numbers, and record a seamless loop video.
 

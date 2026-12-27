@@ -108,6 +108,30 @@ describe('@splat-tools/contracts — alignment-session.json v2', () => {
   });
 });
 
+describe('@splat-tools/contracts — flight.json v1 with views', () => {
+  const view = (at: number, x = at) => ({ at, eye: [x, 1, 0], target: [x, 1, -4] });
+  const path = (track: object, more = {}) => validateFlightDocument({ version: 1, duration: 8, fov: 55, track, ...more });
+
+  it('takes paths with two ends, loops and flights', () => {
+    expect(path({ views: [view(0), view(0.4), view(1)], closed: false }).ok).toBe(true);
+    expect(path({ views: [view(0), view(0.3), view(0.6)], closed: true }).ok).toBe(true);
+    expect(path({ views: [view(0), view(1)], closed: false, flown: true }).ok).toBe(true);
+  });
+
+  it('refuses views out of order, views that look nowhere, and a height of their own', () => {
+    const wrong = [
+      path({ views: [view(0), view(0.7), view(0.4)], closed: false }),
+      path({ views: [view(0), view(1.2)], closed: false }),
+      path({ views: [{ at: 0, eye: [1, 1, 1], target: [1, 1, 1] }], closed: false }),
+      path({ views: [], closed: false }),
+      path({ views: [view(0), view(1)] }),
+      path({ views: [view(0), view(1)], closed: false, points: [[0, 0], [1, 0], [0, 1]] }),
+      path({ views: [view(0), view(1)], closed: false }, { height: { mode: 'aboveGround', value: 1 } })
+    ];
+    for (const result of wrong) expect(result.ok ? [] : result.errors).toHaveLength(1);
+  });
+});
+
 describe('@splat-tools/contracts — flight.json v1', () => {
   it('accepts valid points and circle tracks plus _note fields', () => {
     const validPoints = {

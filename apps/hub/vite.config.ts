@@ -41,8 +41,9 @@ export default defineConfig({
         manualChunks(id) {
           if (id.includes('vite/preload-helper')) return 'preload';
           // Reading a splat takes no 3D engine, so Save and the splat menu load without one.
-          if (/\/tools\/play\/src\/splat\/(loaders|demoScenes|proceduralStage|types|openSplat|work|thin)\./.test(id)) return 'splat-data';
-          if (id.includes('/tools/play/src/splat/')) return 'splat-gpu';
+          if (/\/tools\/play\/src\/splat\/(loaders|packed|demoScenes|proceduralStage|types|openSplat|work|thin)\./.test(id)) return 'splat-data';
+          // Drawing one takes no physics, which is 4 MB. What both use goes with the drawing.
+          if (/\/tools\/play\/src\/(splat\/|runtime\/(antialias|framePerf|perfCommands|gpuSplatPipeline|bitonicSortWgsl|splatGatherWgsl)\.)/.test(id)) return 'splat-gpu';
           if (id.includes('/tools/play/src/stage/manualPanes')) return 'pane-geometry';
           if (id.includes('/tools/play/src/modes/cloth/')) return 'mode-cloth';
           if (id.includes('/tools/play/src/modes/tet/')) return 'mode-tet';
