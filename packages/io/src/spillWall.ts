@@ -49,6 +49,26 @@ export function insideOutline(outline: readonly (readonly [number, number])[], x
   return inside;
 }
 
+/** `insideOutline` for many points. Each one is only held against the few edges that pass its z. */
+export function insideTest(outline: readonly (readonly [number, number])[]): (x: number, z: number) => boolean {
+  let [low, high] = [Infinity, -Infinity];
+  for (const [, z] of outline) [low, high] = [Math.min(low, z), Math.max(high, z)];
+  const bands = Array.from(outline, (): (readonly [number, number])[][] => []);
+  const bandOf = (z: number) => Math.min(bands.length - 1, Math.floor(((z - low) / (high - low)) * bands.length));
+  if (high > low) {
+    outline.forEach((a, i) => {
+      const b = outline[(i || outline.length) - 1];
+      for (let k = bandOf(Math.min(a[1], b[1])); k <= bandOf(Math.max(a[1], b[1])); k++) bands[k].push([a, b]);
+    });
+  }
+  return (x, z) => {
+    if (!(z >= low && z < high)) return false;
+    let inside = false;
+    for (const [[ax, az], [bx, bz]] of bands[bandOf(z)]) if (az > z !== bz > z && x < ((bx - ax) * (z - az)) / (bz - az) + ax) inside = !inside;
+    return inside;
+  };
+}
+
 /** An edge of `outline` that knows which side is water. */
 export function edgeOf(points: readonly Point2[], outline: readonly Point2[]): Edge {
   const at = [0];

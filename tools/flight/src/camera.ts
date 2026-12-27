@@ -932,7 +932,7 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
     const made = await openWater(splat);
     if (gone || !made) return;
     water = new SplatWater(view, view.device, made, splat.work.water);
-    water.settle();
+    if (!(await water.settle())) return;
     // Water is solid to what is drawn after it, and the path has to show through it.
     for (const material of [line.material, plane.material, target.material, spotLook[1]]) material.depthTest = false;
     // The first frame with water takes longer than the others.

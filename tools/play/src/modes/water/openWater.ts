@@ -74,9 +74,16 @@ export class SplatWater implements Guest {
     this.run.frame(dt, camera, width, height);
   }
 
-  /** Runs on until the water has come to rest, before anyone sees it. */
-  settle(): void {
-    this.run.settle();
+  /** Lets the water come to rest before anyone sees it. The view draws the splat until then. False if it was stopped before. */
+  async settle(): Promise<boolean> {
+    const { run, view } = this;
+    run.group.visible = false;
+    view.takeBack();
+    if (!(await run.settle())) return false;
+    view.lend(this);
+    run.group.visible = true;
+    run.light();
+    return true;
   }
 
   /** Runs on in more of the same splat. */

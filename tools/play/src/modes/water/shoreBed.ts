@@ -1,4 +1,4 @@
-import { columnAt, dropHeight, edgeOf, edgeSpot, insideOutline, type EdgeSpot, type Point2, type Spill, type SpillWall } from '@splat-tools/io';
+import { columnAt, dropHeight, edgeOf, edgeSpot, insideTest, type EdgeSpot, type Point2, type Spill, type SpillWall } from '@splat-tools/io';
 import { PAST_EDGE, type BedMap, type WaterRegion } from './bedMap';
 
 /** The curved top of a dam that water runs over, measured by hand. Angles are degrees from straight upstream (-z). */
@@ -108,6 +108,7 @@ export function buildShoreBed(shape: LakeShape, cells: number): BedMap {
   const past = spill ? new Float32Array(nx * nz) : undefined;
   const lip = dx * 2.5;
   const spot: EdgeSpot = { along: 0, away: 0 };
+  const isInside = insideTest(shore);
   for (let j = 0; j < nz; j++) {
     const z = region.minZ + (j + 0.5) * dx;
     for (let i = 0; i < nx; i++) {
@@ -131,7 +132,7 @@ export function buildShoreBed(shape: LakeShape, cells: number): BedMap {
           continue;
         }
       }
-      if (!insideOutline(shore, x, z)) continue;
+      if (!isInside(x, z)) continue;
       const top = standing?.(x, z) ?? -Infinity;
       bed[c] = Math.max(floorY, top);
       if (top > floorY) solid[c] = 1;

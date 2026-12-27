@@ -29,6 +29,8 @@ const SPRING_CELLS = 320;
 const DRAIN_SECONDS = 4;
 /** Below 30 fps the water slows down instead of taking steps too long to stay stable. */
 const LONGEST_STEP = 1 / 30;
+/** Steps to take at once while nobody watches. More would keep the card from drawing, fewer spend longer waiting than running. */
+const STEPS_AT_ONCE = 60;
 /** Seconds until water that was just let in has settled, and until a tap that was just opened fills its pool. */
 const RESTS = 8;
 const SPRING_RESTS = 24;
@@ -168,10 +170,16 @@ export class WaterRun {
     this.look = { ...base, ...next.look, sky: next.sky, nearby };
     this.draw(next.scene);
     old?.dispose();
-    renderer.toneMappingExposure = this.plainExposure * (next.exposure ?? 1);
-    (this.scene as BackdropScene).backgroundNode = next.outdoors ? outdoorBackdrop(next.sky) : this.plainBackdrop;
+    this.light();
     this.setSun(this.sunDeg);
     this.startOver();
+  }
+
+  /** Gives the view the light and the backdrop that suit this water. */
+  light(): void {
+    const { exposure = 1, outdoors, sky } = this.setup;
+    this.renderer.toneMappingExposure = this.plainExposure * exposure;
+    (this.scene as BackdropScene).backgroundNode = outdoors ? outdoorBackdrop(sky) : this.plainBackdrop;
   }
 
   /** Draws this water in a splat. The water runs on when more of the same splat takes its place. */
@@ -216,15 +224,20 @@ export class WaterRun {
     this.drainSeconds = 0;
   }
 
-  /** Runs on without drawing until the water has come to rest. Nothing is left to pour, and what falls has landed. */
-  settle(): void {
+  /** Runs on without drawing until the water has come to rest: nothing is left to pour, and what falls has landed. False if it was disposed of before. */
+  async settle(): Promise<boolean> {
     const { setup, sim, table } = this;
     const level = sim.bed.floorY + this.depth;
     if (!setup.lake && !setup.spring && this.floorFound) {
       sim.fill(level);
       this.poured = table.volumeFor(level);
     }
-    for (let left = setup.spring ? SPRING_RESTS : RESTS; left > 0; left -= LONGEST_STEP) this.step(LONGEST_STEP);
+    for (let left = Math.ceil((setup.spring ? SPRING_RESTS : RESTS) / LONGEST_STEP); left > 0; left -= STEPS_AT_ONCE) {
+      for (let k = 0; k < STEPS_AT_ONCE; k++) this.step(LONGEST_STEP);
+      await this.device.queue.onSubmittedWorkDone();
+      if (!this.view) return false;
+    }
+    return true;
   }
 
   setSun(degrees: number): void {
@@ -364,6 +377,7 @@ export class WaterRun {
     this.renderer.toneMappingExposure = this.plainExposure;
     (this.scene as BackdropScene).backgroundNode = this.plainBackdrop;
     this.view?.dispose();
+    this.view = null;
     this.moving?.dispose();
     (this.sim as WaterSim | undefined)?.dispose();
   }

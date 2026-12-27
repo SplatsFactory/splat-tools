@@ -1,6 +1,6 @@
 import type { SplatCloudForCollision } from './collisionHull';
 import { scanExtent, type ScanExtent } from './shore';
-import { columnAt, dropHeight, edgeAt, edgeSpot, faceAt, insideOutline, type EdgeSpot, type Spill } from './spillWall';
+import { columnAt, dropHeight, edgeAt, edgeSpot, faceAt, insideTest, type EdgeSpot, type Spill } from './spillWall';
 
 /** Everything a splat scene holds, as flat arrays. */
 export interface SplatCloud extends SplatCloudForCollision {
@@ -55,9 +55,10 @@ export function clearWater(cloud: SplatCloud, water: ScannedWater, extent: ScanE
   const cellOf = (i: number) =>
     Math.min(nz - 1, Math.floor((positions[i * 3 + 2] - z0) / g)) * nx + Math.min(nx - 1, Math.floor((positions[i * 3] - x0) / g));
   const bank = new Uint16Array(nx * nz);
+  const isInside = insideTest(outline);
   for (let i = 0; i < count; i++) {
     const [x, y, z] = [positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]];
-    if (x < x0 || x > x1 || z < z0 || z > z1 || y > level + long * BANK_TOP || !insideOutline(outline, x, z)) continue;
+    if (x < x0 || x > x1 || z < z0 || z > z1 || y > level + long * BANK_TOP || !isInside(x, z)) continue;
     inside[i] = 1;
     if (y > level + long * BANK && opacities[i] > 0.2 && biggest(i) < long * HAZE) bank[cellOf(i)]++;
   }

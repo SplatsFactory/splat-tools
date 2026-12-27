@@ -10,6 +10,7 @@ import {
   faceAt,
   findShore,
   insideOutline,
+  insideTest,
   moveOutlinePoint,
   outlineArea,
   outlineBetween,
@@ -301,5 +302,24 @@ describe('a shell over the whole scan', () => {
     expect(shape.floor!).toBeCloseTo(0.51, 1);
     const { bounds } = extractSplatCollisionHull(room, shellOptions(shape, 100, defaultFill(shape)));
     expect(bounds.max[0] - bounds.min[0]).toBeLessThan(1.5);
+  });
+});
+
+describe('insideTest', () => {
+  it('tells the same as insideOutline, also on corners and level edges', () => {
+    const outlines: (readonly [number, number])[][] = [
+      [[0, 0], [4, 0], [4, 3], [2, 1], [0, 3]],
+      Array.from({ length: 200 }, (_, k): [number, number] => {
+        const [a, r] = [(k / 200) * Math.PI * 2, 3 + Math.sin(k * 7)];
+        return [Math.cos(a) * r, Math.sin(a) * r];
+      }),
+      [[0, 1], [5, 1], [2, 1]],
+      []
+    ];
+    for (const outline of outlines) {
+      const isInside = insideTest(outline);
+      const spots = [...outline, ...Array.from({ length: 2000 }, (_, k): [number, number] => [((k * 0.37) % 10) - 5, ((k * 0.113) % 10) - 5])];
+      expect(spots.filter(([x, z]) => isInside(x, z) !== insideOutline(outline, x, z))).toEqual([]);
+    }
   });
 });

@@ -309,6 +309,7 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
     }
     const { device } = view;
     let begun = false;
+    let settled: Promise<unknown> | null = null;
     const begin = (water: OpenWater) => {
       if (gone || mine !== turns) return;
       if (begun) return running?.grow(water.setup.scene);
@@ -316,7 +317,7 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
       const { water: left } = splat.work;
       running = new Running(view, device, water, left, look);
       // Back from another page it is the water it was, not water that starts over.
-      if (left && !placed) running.settle();
+      if (left && !placed) settled = running.settle();
       keep(false);
       placed = true;
       begun = true;
@@ -329,6 +330,7 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
       await breathe();
     }
     begin(chosen);
+    await settled;
     if (!gone && mine === turns) say('');
   }
 
