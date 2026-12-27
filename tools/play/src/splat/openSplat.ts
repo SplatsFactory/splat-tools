@@ -5,11 +5,8 @@ import { getAtelierScene, getDemoFile, getPackedSplat, type OnPart } from './dem
 import { parseSplatFile, turnScene } from './loaders';
 import type { GaussianSplatScene } from './types';
 
-/**
- * Lake Summit Dam, with and without its water in one file (`packed.ts`). It is too big for this repo. Its host
- * answers this site and localhost:8080 only, so other local ports read a copy from the demo folder.
- */
-export const DAM = import.meta.env.DEV ? '/demos/lake-summit-dam-v2.ply' : 'https://assets.monroes.space/splat-assets/places/lake-summit-dam/packed-v2.ply';
+/** Lake Summit Dam, with and without its water in one file (`packed.ts`). `scripts/pack-splat.mjs` makes it. */
+export const DAM = '/demos/lake-summit-dam.ply';
 
 interface Example {
   /** Name in the demo folder. */

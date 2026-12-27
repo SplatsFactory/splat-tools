@@ -1,36 +1,45 @@
 import * as THREE from 'three';
 import type { Node } from 'three/webgpu';
-import { If, clamp, float, floor, fract, hash, int, ivec2, mix, sin, textureLoad, uniform } from 'three/tsl';
+import { Fn, If, cameraPosition, cameraProjectionMatrix, clamp, float, floor, fract, int, ivec2, length, mix, property, sampler, screenSize, select, sqrt, step, textureLoad, texture, uniform, varying, vec3, vec4 } from 'three/tsl';
 import type { PlacedSplat } from '../../splat/WebGPUSplatMesh';
 import type { GaussianSplatScene } from '../../splat/types';
-import { appendSplats, type MovingWater } from './movingWater';
-import { PATH_STEP, pathAt, randomFrom, type RunPath } from './springRun';
+import { appendSplats, type AddedSplat, type MovingWater } from './movingWater';
+import { OPENINGS, fallTime, randomFrom, type Ribbon, type SpringWater, type Strike } from './springRun';
+import { CHAIN_STEP, chainWidth, dropWater, filmWater, flowNoise, ribbonWater } from './springShading';
 
-/** Streaks that run and fall, drops thrown up where water lands, dark film on wet stone, and spray. */
-const STREAKS = 34_000;
-const DROPS = 5_000;
-const FILM = 9_000;
-const SPRAY = 2_200;
-const EXTRA = STREAKS + DROPS + FILM + SPRAY;
+type FloatNode = Node<'float'>;
+type Vec3Node = Node<'vec3'>;
+type Vec4Node = Node<'vec4'>;
 
-/** Texels per splat in the motion texture. */
-const TEXELS = 3;
+/** Drops thrown up by a wide open tap. */
+const DROPS = 1800;
+
+/** Texels per splat in the texture that says what water each one shows. */
+const TEXELS = 4;
 const ROW = 1024;
+/** Kinds of water. A ribbon's splats hold the seconds since it left its edge instead, plus this. */
+const RIBBON = 10;
+const FILM = -1;
+const DROP = -2;
+
 /** How often the flow at the tap is noted, and how many notes are kept. */
 const NOTES_PER_SECOND = 12;
 const NOTES = 80;
 
-/** Size of the boxes splats are counted in. */
-const CROWD = 0.03;
-
-const KIND = { streak: 0, drop: 1, film: 2, spray: 3 } as const;
+/** A film splat is this far off the stone in the draw order, so the stone never covers it. Strands get as much. */
+const LIFT = [0, 0.02, 0.03] as const;
+/** Size of the boxes the splat's own colors are averaged in. */
+const BOX = 0.16;
 
 /**
- * A spring's running water, drawn with splats so it blends with the scan.
+ * A spring's running water, drawn as splats so that it sorts and blends with the splat around it.
  *
- * Every splat belongs to one spot on one traced path and only ever moves a short way along it, which
- * keeps the draw order right. How much shows there is what left the tap when that water did, so
- * turning the tap sends the change down the stones, over the lip and into the pool.
+ * The splats it adds stand still and are only windows: each is a soft round patch over a strand of
+ * falling water or over a wet stone, and the pixels in it work out what the water there looks like.
+ * Neighboring patches add up to exactly one layer of water, so none of them can be made out.
+ *
+ * Every pixel knows when its water left the pipe. Turning the tap sends the change over the stones,
+ * down the strands and into the pool, and each ripple and drop moves as fast as the water does.
  */
 export class Spring implements MovingWater {
   readonly scene: GaussianSplatScene;
@@ -41,6 +50,7 @@ export class Spring implements MovingWater {
 
   private readonly first: number;
   private readonly motion: THREE.DataTexture;
+  private readonly noise = flowNoise();
   private readonly clock = uniform(0);
   /** Seconds since the newest note. */
   private readonly since = uniform(0);
@@ -52,14 +62,17 @@ export class Spring implements MovingWater {
    */
   private readonly notesMap = new THREE.DataTexture(new Float32Array(NOTES * 4), NOTES, 1, THREE.RGBAFormat, THREE.FloatType);
 
-  constructor(scan: GaussianSplatScene, paths: readonly RunPath[]) {
+  /** Which splat this is, from 1, its liters a second, its seconds since the edge, and the tap back then. */
+  private readonly vWater = varying(vec4(0), 'vSpringWater');
+  private readonly hides = property('float', 'springHides');
+
+  constructor(scan: GaussianSplatScene, water: SpringWater) {
     this.first = scan.count;
-    const { scene, motion } = laySplats(scan, paths);
+    const { scene, motion } = laySplats(scan, water);
     this.scene = scene;
     this.motion = motion;
     this.notesMap.needsUpdate = true;
-    const times = paths.map((p) => p.seconds).sort((a, b) => a - b);
-    this.travel = times[times.length >> 1] ?? 0;
+    this.travel = water.travel;
   }
 
   /** Tap opening `ago` seconds back. */
@@ -96,172 +109,214 @@ export class Spring implements MovingWater {
     this.notes.fill(0);
   }
 
+  private fetch(splat: Node<'int'>, k: number): Vec4Node {
+    const t = splat.mul(TEXELS).add(k);
+    return textureLoad(this.motion, ivec2(t.mod(ROW), t.div(ROW))).toVar() as unknown as Vec4Node;
+  }
+
   place(splat: PlacedSplat): PlacedSplat {
     const { index } = splat;
     const center = splat.center.toVar();
     const opacity = splat.opacity.toVar();
     const { clock, since } = this;
+    const shown = vec4(0).toVar();
     If(index.greaterThanEqual(this.first), () => {
-      const texel = index.sub(this.first).mul(TEXELS);
-      const fetch = (k: number) => {
-        const t = texel.add(k);
-        return textureLoad(this.motion, ivec2(t.mod(ROW), t.div(ROW))).toVar();
-      };
-      const a = fetch(0); // speed, seconds from the tap
-      const b = fetch(1); // half its change per second, seconds it travels
-      const c = fetch(2); // tap opening it needs, kind
-      const kind = c.y;
-      const life = fract(clock.div(b.w).add(hash(index))).toVar();
-      const moved = kind.lessThan(0.5).select(life.sub(0.5), life).mul(b.w).toVar();
-      center.addAssign(a.xyz.mul(moved).add(b.xyz.mul(moved.mul(moved))));
+      const own = index.sub(this.first);
+      const [a, b, c, d] = [0, 1, 2, 3].map((k) => this.fetch(own, k));
+      const isRibbon = a.w.greaterThan(0);
+      const isDrop = a.w.lessThan(-1.5);
+      const flying = fract(clock.div(b.w).add(c.w)).mul(b.w);
+      const tau = select(isRibbon, a.w.sub(RIBBON), select(isDrop, flying, float(0))).toVar();
 
-      const left = a.w.add(kind.lessThan(0.5).select(moved, float(0)));
-      const at = left.add(since).mul(NOTES_PER_SECOND).toVar();
+      const left = select(isRibbon.or(isDrop), c.y, b.x).add(tau);
+      const at = left.add(since).mul(NOTES_PER_SECOND).max(0).toVar();
       const k = clamp(floor(at), 0, NOTES - 2).toVar();
-      const note = (n: Node<'float'>) => textureLoad(this.notesMap, ivec2(int(n), 0)).x;
-      const open = mix(note(k), note(k.add(1)), clamp(at.sub(k), 0, 1));
-      const share = clamp(open.sub(c.x).mul(7), 0, 1).toVar();
+      const note = (n: FloatNode) => textureLoad(this.notesMap, ivec2(int(n), 0)).x;
+      const open = mix(note(k), note(k.add(1)), clamp(at.sub(k), 0, 1)).toVar();
 
-      // Water comes in pulses, and the same pulse stays together on its way down.
-      const pulse = sin(clock.sub(left).mul(11).add(c.x.mul(37))).mul(sin(clock.sub(left).mul(6.3).add(c.x.mul(91)))).mul(0.28).add(0.86);
-      const fade = kind.lessThan(1.5).select(sin(life.mul(Math.PI)), float(1));
-      const mist = kind.greaterThan(2.5).select(sin(life.mul(Math.PI)), float(1));
-      opacity.mulAssign(share.mul(kind.lessThan(1.5).select(pulse, float(1))).mul(fade).mul(mist));
+      const between = (from: number, to: number) => clamp(open.sub(from).div(to - from), 0, 1);
+      const flow = d.x
+        .mul(between(0, OPENINGS[0]))
+        .add(d.y.sub(d.x).mul(between(OPENINGS[0], OPENINGS[1])))
+        .add(d.z.sub(d.y).mul(between(OPENINGS[1], OPENINGS[2])))
+        .add(d.w.sub(d.z).mul(between(OPENINGS[2], OPENINGS[3])))
+        .toVar();
+
+      const thrown = select(isRibbon, b.w.mul(sqrt(open)), float(0));
+      const moved = select(isRibbon.or(isDrop), vec3(b.x, b.y.negate(), b.z.add(thrown)).mul(tau).sub(vec3(0, 4.905, 0).mul(tau.mul(tau))), vec3(0));
+      center.assign(a.xyz.add(moved));
+      // A drop needs a certain flow to be thrown up at all.
+      opacity.assign(select(isDrop, step(c.z, open), step(0.0005, flow)));
+      shown.assign(vec4(float(own).add(1), flow, tau, open));
     });
+    this.vWater.assign(shown);
     return { index, center, opacity };
+  }
+
+  /** The color of water at `world`, or `color` where the splat is not water. */
+  paint(world: Vec3Node, color: Vec3Node): Vec3Node {
+    const out = color.toVar();
+    const { hides, clock, vWater } = this;
+    hides.assign(-1);
+    If(vWater.x.greaterThan(0.5), () => {
+      const own = int(vWater.x.add(0.5)).sub(1).toVar();
+      const [a, b, c, d] = [0, 1, 2, 3].map((k) => this.fetch(own, k));
+      const eye = cameraPosition;
+      const pixel = length(world.sub(eye)).mul(2).div(cameraProjectionMatrix.mul(vec4(0, 1, 0, 0)).y.mul(screenSize.y)).toVar();
+      const map = texture(this.noise.heights);
+      const shared = { p: world, eye, px: pixel, t: clock, a, b, c, tint: color, tex: map, slopes: texture(this.noise.slopes), smp: sampler(map) };
+      const water = vec4(0).toVar();
+      If(a.w.greaterThan(0), () => {
+        water.assign(ribbonWater({ ...shared, flow: vWater.y, tau0: vWater.z, open: vWater.w, most: d.w }));
+      })
+        .ElseIf(a.w.greaterThan(-1.5), () => {
+          water.assign(filmWater({ ...shared, depth: vWater.y }));
+        })
+        .Else(() => {
+          water.assign(dropWater({ p: world, eye, px: pixel, a, b, c, tau: vWater.z, tint: color }));
+        });
+      out.assign(water.xyz);
+      hides.assign(water.w);
+    });
+    return out;
+  }
+
+  /** How much a splat covers. Water has worked that out along with its color. */
+  cover(plain: FloatNode): FloatNode {
+    return Fn(() => {
+      const alpha = plain.toVar();
+      return select(this.hides.greaterThanEqual(0), clamp(this.hides, 0, 0.995), alpha);
+    })();
   }
 
   dispose(): void {
     this.motion.dispose();
     this.notesMap.dispose();
+    this.noise.heights.dispose();
+    this.noise.slopes.dispose();
   }
 }
 
-/** Spreads splats over the paths and notes how each one moves. */
-function laySplats(scan: GaussianSplatScene, paths: readonly RunPath[]): { scene: GaussianSplatScene; motion: THREE.DataTexture } {
-  const random = randomFrom(5);
-  const motion = new Float32Array(ROW * Math.ceil((EXTRA * TEXELS) / ROW) * 4);
-  const basis = new THREE.Matrix4();
-  const turn = new THREE.Quaternion();
-  const [X, Y, Z] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
-  const UP = new THREE.Vector3(0, 1, 0);
-  const pick = <T,>(list: readonly T[]) => list[Math.min(list.length - 1, Math.floor(random() * list.length))];
-  // Water spends longer where it is slow, so spots are drawn from all the time spent on all paths.
-  const ends: number[] = [];
-  let sum = 0;
-  for (const p of paths) ends.push((sum += p.seconds));
-  const spot = (): [RunPath, number] => {
-    const t = random() * sum;
-    let lo = 0;
-    let hi = ends.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (ends[mid] < t) lo = mid + 1;
-      else hi = mid;
-    }
-    return [paths[lo], paths[lo].seconds - (ends[lo] - t)];
-  };
-
-  // Where many paths meet, a few splats are enough: more would turn clear water into white rope.
-  const crowd = new Map<number, number>();
-  const roomAt = (p: readonly number[], limit: number): boolean => {
-    const key = Math.round(p[0] / CROWD) * 1_000_003 + Math.round(p[1] / CROWD) * 1_009 + Math.round(p[2] / CROWD);
-    const n = crowd.get(key) ?? 0;
-    if (n >= limit) return false;
-    crowd.set(key, n + 1);
-    return true;
-  };
-
-  const scene = appendSplats(scan, EXTRA, (n) => {
-    const kind = n < STREAKS ? KIND.streak : n < STREAKS + DROPS ? KIND.drop : n < STREAKS + DROPS + FILM ? KIND.film : KIND.spray;
-    const o = n * TEXELS * 4;
-    if (paths.length === 0) return { position: [0, 0, 0], scale: [0.001, 0.001, 0.001], rotation: [0, 0, 0, 1], color: [1, 1, 1], opacity: 0 };
-
-    if (kind === KIND.drop || kind === KIND.spray) {
-      // Two thirds where water meets the pool, the rest where the pipe's stream meets the ledge.
-      const path = pick(paths);
-      const [px, py, pz] = path.points.length > 6 ? path.points.slice(-3) : [0, 0, 0];
-      const hit = path.hits[0];
-      const low = kind === KIND.spray || random() < 0.66 || hit === undefined;
-      const at = low ? [px, py, pz] : pathAt(path, hit * PATH_STEP);
-      const since = low ? path.seconds : hit * PATH_STEP;
-      const way = random() * Math.PI * 2;
-      if (kind === KIND.spray) {
-        // A third is mist that rises. The rest is foam that spreads out flat on the pool.
-        const mist = random() < 0.33;
-        const size = mist ? 0.03 + random() * 0.05 : 0.004 + random() * 0.012;
-        const out = mist ? 0.05 : 0.08 + random() * 0.22;
-        motion.set([Math.cos(way) * out, mist ? 0.05 + random() * 0.06 : 0, Math.sin(way) * out, since, 0, 0, 0, 0.9 + random(), path.needs, kind, 0, 0], o);
-        return {
-          position: [at[0], at[1] + 0.022, at[2]],
-          scale: [size, mist ? size : 0.0015, size],
-          rotation: [0, 0, 0, 1],
-          color: [0.88, 0.92, 0.93],
-          opacity: mist ? 0.022 : 0.25 + random() * 0.3
-        };
+/** Average color of the splat's own splats around a spot, brighter ones where nothing is near. */
+function colorsNear(scan: GaussianSplatScene): (x: number, y: number, z: number) => [number, number, number] {
+  const boxes = new Map<number, [number, number, number, number]>();
+  const key = (x: number, y: number, z: number) => Math.round(x / BOX) * 1_000_003 + Math.round(y / BOX) * 1_009 + Math.round(z / BOX);
+  const { positions: p, colors, opacities, scales, count } = scan;
+  for (let i = 0; i < count; i++) {
+    const [x, y, z] = [p[i * 3], p[i * 3 + 1], p[i * 3 + 2]];
+    if (Math.abs(x) > 3 || Math.abs(y) > 5 || Math.abs(z) > 5) continue;
+    const k = key(x, y, z);
+    let box = boxes.get(k);
+    if (!box) boxes.set(k, (box = [0, 0, 0, 0]));
+    const size = Math.max(scales[i * 3] * scales[i * 3 + 1], scales[i * 3 + 1] * scales[i * 3 + 2], scales[i * 3] * scales[i * 3 + 2]);
+    const w = opacities[i] * Math.min(size, 0.001);
+    for (let c = 0; c < 3; c++) box[c] += colors[i * 3 + c] * w;
+    box[3] += w;
+  }
+  return (x, y, z) => {
+    const sum = [0, 0, 0, 0];
+    for (let reach = 1; reach < 4 && sum[3] < 1e-5; reach++) {
+      for (let a = -reach; a <= reach; a++) {
+        for (let b = -reach; b <= reach; b++) {
+          for (let c = -reach; c <= reach; c++) boxes.get(key(x + a * BOX, y + b * BOX, z + c * BOX))?.forEach((v, k) => (sum[k] += v));
+        }
       }
-      const up = (low ? 0.75 : 0.45) + random() * (low ? 1.1 : 0.7);
-      const out = random() * (low ? 0.6 : 0.45);
-      motion.set([Math.cos(way) * out, up, Math.sin(way) * out, since, 0, -4.9, 0, (2 * up) / 9.81, path.needs, kind, 0, 0], o);
-      const size = 0.0018 + random() * 0.0032;
-      return { position: at, scale: [size, size * 1.6, size], rotation: [0, 0, 0, 1], color: [0.9, 0.94, 0.95], opacity: 0.35 + random() * 0.45 };
     }
+    return sum[3] > 0 ? [sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3]] : [0.3, 0.27, 0.22];
+  };
+}
 
-    let path = paths[0];
-    let t = 0;
-    let step = 0;
-    let room = false;
-    for (let tries = 0; tries < 40 && !room; tries++) {
-      [path, t] = spot();
-      step = Math.min(path.touching.length - 1, Math.round(t / PATH_STEP));
-      // Only stone gets wet.
-      if (kind === KIND.film) room = path.touching[step] === 1;
-      else room = roomAt(pathAt(path, t), 4);
-    }
-    const near = 0.02;
-    const [ax, ay, az] = pathAt(path, t - near);
-    const [bx, by, bz] = pathAt(path, t + near);
-    const speed = Math.max(0.02, Math.hypot(bx - ax, by - ay, bz - az) / (Math.min(path.seconds, t + near) - Math.max(0, t - near)));
-    Y.set(bx - ax, by - ay, bz - az).normalize();
-    X.crossVectors(Y, Math.abs(Y.y) > 0.9 ? Z.set(0, 0, 1) : UP).normalize();
-    Z.crossVectors(X, Y);
-    turn.setFromRotationMatrix(basis.makeBasis(X, Y, Z));
-    const here = pathAt(path, t);
-
-    if (kind === KIND.film) {
-      motion.set([0, 0, 0, t, 0, 0, 0, 1, path.needs, kind, 0, 0], o);
-      return {
-        position: [here[0], here[1] - 0.006, here[2]],
-        scale: [0.022 + random() * 0.026, 0.026 + random() * 0.03, 0.002],
-        rotation: [turn.x, turn.y, turn.z, turn.w],
-        color: [0.09, 0.08, 0.055],
-        opacity: 0.05 + random() * 0.06
-      };
-    }
-    // Through where the path is half a window before and after, so the splat follows its bend.
-    const window = Math.min(0.3, Math.max(0.09, 0.3 / speed));
-    const h = Math.min(window / 2, Math.max(0.01, Math.min(t, path.seconds - t)));
-    const before = pathAt(path, t - h);
-    const after = pathAt(path, t + h);
-    const v = [0, 1, 2].map((k) => (after[k] - before[k]) / (2 * h));
-    const half = [0, 1, 2].map((k) => (after[k] - 2 * here[k] + before[k]) / (2 * h * h));
-    motion.set([...v, t, ...half, h * 2, path.needs, kind, 0, 0], o);
-    const sliding = path.touching[step] === 1;
-    const fallen = Math.min(1, speed / 4);
-    const white = 0.6 + random() * 0.4;
-    // Mostly clear, with a bright strand here and there.
-    const bright = random() ** 5;
-    return {
-      position: here,
-      scale: sliding
-        ? [0.004 + random() * 0.009, 0.01 + Math.min(speed, 1.2) * 0.016, 0.0016]
-        : [0.0016 + random() * 0.0034, 0.014 + speed * 0.017 * (0.6 + random()), 0.0016 + random() * 0.002],
-      rotation: [turn.x, turn.y, turn.z, turn.w],
-      color: [white * 0.93, white * 0.975, white],
-      opacity: !room ? 0 : sliding ? 0.025 + bright * 0.32 : 0.05 + fallen * 0.05 + bright * 0.75
-    };
+/** Lays windows along the strands and over the wet stones, and hands out the drops. */
+function laySplats(scan: GaussianSplatScene, water: SpringWater): { scene: GaussianSplatScene; motion: THREE.DataTexture } {
+  const random = randomFrom(5);
+  const near = colorsNear(scan);
+  const splats: AddedSplat[] = [];
+  const texels: number[] = [];
+  /** What is behind it shows through, so water in the air takes the color of the wall. */
+  const round = ([x, y, z]: readonly [number, number, number], size: number): AddedSplat => ({
+    position: [x, y, z],
+    scale: [size, size, size],
+    rotation: [0, 0, 0, 1],
+    color: near(x, y, z - 0.35),
+    opacity: 1
   });
+
+  const chain = ({ from, speed, thrown, half, age, end, flow }: Ribbon): void => {
+    const width = chainWidth(half);
+    const seed = random();
+    const [vx, down, vz] = [speed[0], speed[1], speed[2] + thrown * 0.55];
+    const last = fallTime(down, from[1] - end);
+    // Two more past each end, so that the ends get their full share of patches too.
+    for (let tau = (-2 * CHAIN_STEP * width) / Math.hypot(vx, down, vz), over = 0; over < 2; ) {
+      const pace = Math.hypot(vx, down + 9.81 * Math.max(0, tau), vz);
+      if (tau > last) over++;
+      const at = [from[0] + vx * tau, from[1] - down * tau - 4.905 * tau * tau, from[2] + vz * tau] as const;
+      splats.push(round([at[0], at[1], at[2] + 0.04], width));
+      texels.push(...from, RIBBON + tau, speed[0], down, speed[2], thrown, half, age, end, seed, ...flow);
+      tau += (CHAIN_STEP * width) / pace;
+    }
+  };
+  water.ribbons.forEach(chain);
+
+  const turn = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 0, 1);
+  const out = new THREE.Vector3();
+  for (const { at, slope, age, ageSlope, stirred, depth } of water.film) {
+    out.set(-slope[0], 1, -slope[1]).normalize();
+    turn.setFromUnitVectors(up, out);
+    splats.push({
+      position: [at[0] + LIFT[0], at[1] + LIFT[1], at[2] + LIFT[2]],
+      scale: [water.filmStep / 2, water.filmStep / 2, 0.0005],
+      rotation: [turn.x, turn.y, turn.z, turn.w],
+      color: near(...at),
+      opacity: 1
+    });
+    // Where water stands still its age climbs without end. Past a limit the ripples only shimmer.
+    const steep = Math.max(1, Math.hypot(...ageSlope) / 9);
+    texels.push(at[0], at[1] + 0.004, at[2], FILM, age, ageSlope[0] / steep, ageSlope[1] / steep, slope[0], slope[1], water.filmStep, stirred, 0, ...depth);
+  }
+
+  // Froth on the pool, all the way around where water plunges in.
+  const step = water.filmStep;
+  const froth = new Map<string, { at: [number, number, number]; stirred: number; flow: number[]; age: number }>();
+  for (const { at, age, flow, pool } of water.strikes) {
+    if (!pool) continue;
+    const reach = 0.05 + 0.05 * Math.sqrt(flow[3]);
+    for (let a = -Math.ceil(0.16 / step); a <= Math.ceil(0.16 / step); a++) {
+      for (let b = -Math.ceil(0.16 / step); b <= Math.ceil(0.16 / step); b++) {
+        const [i, j] = [Math.round(at[0] / step) + a, Math.round(at[2] / step) + b];
+        const stirred = Math.exp(-(((i * step - at[0]) ** 2 + (j * step - at[2]) ** 2) / reach ** 2));
+        const spot = froth.get(`${i},${j}`);
+        if (stirred > Math.max(0.05, spot?.stirred ?? 0)) froth.set(`${i},${j}`, { at: [i * step, at[1], j * step], stirred, flow: [...flow], age });
+      }
+    }
+  }
+  for (const { at, stirred, flow, age } of froth.values()) {
+    splats.push({ position: [at[0], at[1] + 0.012, at[2]], scale: [step / 2, step / 2, 0.0005], rotation: [Math.SQRT1_2, 0, 0, Math.SQRT1_2], color: near(at[0], at[1], at[2]), opacity: 1 });
+    texels.push(at[0], at[1] + 0.006, at[2], FILM, age, 0, 0, 0, 0, step, stirred, 1, ...flow);
+  }
+
+  // Heavier water throws more drops, and more of them the harder it lands.
+  const weight = ({ flow, speed, pool }: Strike) => flow[3] ** 0.6 * speed * (pool ? 1.2 : 0.7);
+  const all = water.strikes.reduce((sum, s) => sum + weight(s), 0);
+  for (const strike of water.strikes) {
+    const { at, age, flow, speed, pool } = strike;
+    for (let n = Math.round((DROPS * weight(strike)) / all); n > 0; n--) {
+      const way = random() * Math.PI * 2;
+      const hard = random() ** 1.6;
+      const rise = (0.3 + 0.2 * speed * hard) * (0.6 + 0.4 * random());
+      const wide = (0.15 + 0.5 * random()) * (0.35 + 0.16 * speed * hard);
+      const life = (2 * rise) / 9.81 + (pool ? 0 : 0.05);
+      const from: [number, number, number] = [at[0] + (random() - 0.5) * 0.05, at[1] + 0.005, at[2] + (random() - 0.5) * 0.05];
+      splats.push({ ...round(from, 0.016) });
+      const size = 0.0009 + 0.0021 * random() ** 2.2;
+      texels.push(...from, DROP, Math.cos(way) * wide, -rise, Math.sin(way) * wide, life * (1 + random() * 0.8), size, age, random() ** 1.4 * 0.95 + 0.03, random(), ...flow);
+    }
+  }
+
+  const motion = new Float32Array(ROW * Math.ceil((splats.length * TEXELS) / ROW) * 4);
+  motion.set(texels);
   const map = new THREE.DataTexture(motion, ROW, motion.length / 4 / ROW, THREE.RGBAFormat, THREE.FloatType);
   map.needsUpdate = true;
-  return { scene, motion: map };
+  return { scene: appendSplats(scan, splats.length, (n) => splats[n]), motion: map };
 }
