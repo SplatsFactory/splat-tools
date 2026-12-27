@@ -44,7 +44,8 @@ async function check(name, broken, { missing = false, until = false, twice = fal
 
   /** What someone sees in the end. */
   const outcome = async () => {
-    await page.waitForSelector('.ui-rail, .loading-shell a', { timeout: 20_000 });
+    const shown = await page.waitForSelector('.ui-rail, .loading-shell a', { timeout: 15_000 }).catch(() => null);
+    if (!shown) return 'stays blank';
     return page.evaluate(() => {
       const rail = document.querySelector('.ui-rail');
       return !rail ? 'could not load' : getComputedStyle(rail).position === 'absolute' ? 'opens' : 'opens without its look';
