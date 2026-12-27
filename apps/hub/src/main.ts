@@ -1,6 +1,7 @@
 import type { Quat4, ToolCommandRegistry } from '@splat-tools/contracts';
 import type { ExampleId, Look, MountPage, OpenSplat, Page, ToolHost } from '@splat-tools/ui';
 import type { Hub } from './hub';
+import { load } from './again';
 import './style.css';
 
 type PageId = 'merge' | 'sky' | 'collision' | 'water' | 'cloth' | 'squish' | 'camera';
@@ -183,9 +184,9 @@ const loadMenu = once(() => import('./splatMenu').then((m) => m.mountSplatMenu(h
 const loadSave = once(() => import('./saveMenu').then((m) => m.mountSaveMenu(hub, saveButton)));
 const loadRecorder = once(() => import('./recorder').then((m) => m.mountRecorder(hub, recordButton)));
 
-function once<T>(load: () => Promise<T>): () => Promise<T> {
+function once<T>(part: () => Promise<T>): () => Promise<T> {
   let loaded: Promise<T> | undefined;
-  return () => (loaded ??= load());
+  return () => (loaded ??= load(part));
 }
 
 const stand = (): Look | null => (moved && page?.look?.()) || look;
@@ -245,7 +246,7 @@ async function mount(next: RouteId, from = stand()): Promise<void> {
   void analytics.then((m) => m?.trackToolMounted(next));
   stage.innerHTML = `<div class="loading-shell">Loading ${name}…</div>`;
   try {
-    const start = await LOADERS[next]();
+    const start = await load(LOADERS[next]);
     if (mine !== epoch) return;
     page = start(stage, host);
     showBar();

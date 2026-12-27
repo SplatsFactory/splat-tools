@@ -22,3 +22,9 @@ and squishes the bear and the SR-22, with no console errors.
 Use `--cloth-only` after the origin to isolate startup/CSP failures. Safari must already
 permit remote automation; the script does not change settings. If it says that a
 page draws nothing, wake the Mac's display (`caffeinate -u -t 120`): Safari draws no frames while it sleeps.
+
+## Broken scripts
+
+After changing how pages load, `infra/site-worker.ts` or `apps/hub/src/again.ts`, run
+`node scripts/broken-script.mjs http://127.0.0.1:8787` against the built site in Wrangler dev. It needs Playwright, like
+`scripts/perf-baseline.mjs`.

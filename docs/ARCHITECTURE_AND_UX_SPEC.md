@@ -34,6 +34,7 @@ splat-tools/
 ├── docs/
 │   └── ARCHITECTURE_AND_UX_SPEC.md
 ├── infra/
+│   ├── site-worker.ts            # 404 for a missing script; runs for /assets/* only
 │   └── redirect-worker.ts        # 301 redirector for merge./flight.monroes.space
 ├── packages/
 │   ├── contracts/                # @splat-tools/contracts (pure TS, zero deps)
@@ -80,6 +81,7 @@ splat-tools/
             ├── main.ts           # Addresses, the open splat, page loading
             ├── splatMenu.ts      # Lazy: open, examples, straighten; hub commands
             ├── saveMenu.ts       # Lazy: what can be saved, and the files
+            ├── again.ts          # One more try when a script doesn't load
             ├── recorder.ts       # Lazy: films the page's canvas
             └── style.css         # Design tokens, bar and home page only
 ```
@@ -243,6 +245,8 @@ Using the same zero-maintenance static-assets model already proven in `splat-fli
 - **Custom Domain:** `tools.monroes.space` (Cloudflare DNS CNAME/Worker route)
 - **Assets directory:** `./apps/hub/dist`
 - **SPA fallback:** `not_found_handling: "single-page-application"` so links to a page serve `index.html` cleanly with HTTP 200.
+- **Missing scripts:** right after a deploy, a new `index.html` can ask for a script that a location doesn't have yet. `infra/site-worker.ts` runs first for `/assets/*` only and answers 404 with `no-store` there, so that no browser keeps the home page as a script. Pages and all other files are served without a Worker.
+- **One more try:** when a script of a page, a menu or the recorder doesn't load, the hub repairs the browser's copies past the cache and tries again (`apps/hub/src/again.ts`).
 - **Caching:**
   - `/assets/*` (content-hashed Vite chunks): `Cache-Control: public, max-age=31536000, immutable`
   - `/index.html`: `Cache-Control: public, max-age=0, must-revalidate`
