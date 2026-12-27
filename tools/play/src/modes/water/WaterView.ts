@@ -33,6 +33,7 @@ import {
 import type { BackdropScene } from '../../splat/backdrop';
 import { WebGPUSplatMesh, type WebGPUSplatOptions } from '../../splat/WebGPUSplatMesh';
 import type { GaussianSplatScene } from '../../splat/types';
+import { Basin, type PoolBasin } from './Basin';
 import { MAX_BALLS } from './waterWgsl';
 import type { MovingWater } from './movingWater';
 import type { WaterSim } from './WaterSim';
@@ -58,6 +59,8 @@ export interface WaterLook {
   readonly lipBand?: number;
   /** For a small shallow pool: the splats around it, which are all the view into it needs to draw. */
   readonly nearby?: GaussianSplatScene;
+  /** For a swimming pool: the floor and walls that show under its water, in place of any splats. */
+  readonly basin?: PoolBasin;
   /** Splats in the mirror image, from the front of the scene's list. A rippled lake needs few. */
   readonly mirrorSplats?: number;
   /** Number of static scan splats before any appended moving-water splats. */
@@ -111,6 +114,7 @@ export class WaterView {
   private readonly surfaceColor: ReturnType<typeof createSurfaceColor>;
   private readonly stream: THREE.Mesh;
   private balls: THREE.Mesh | null = null;
+  private basin: Basin | null = null;
   private clear = true;
   private belowCleared = false;
   private mirrorReady = false;
@@ -123,6 +127,7 @@ export class WaterView {
 
   constructor(sceneData: GaussianSplatScene, sim: WaterSim, look: WaterLook, private readonly options: WebGPUSplatOptions = {}) {
     this.shading = new WaterShading(sim.surfaceMap, sim.causticMap);
+    this.shading.walled = look.basin !== undefined;
     this.follow(look);
     this.splats = new WebGPUSplatMesh(sceneData, { ...options, shading: this.shading.splats });
     // Reflections only draw static scan splats above the water level, so they share the packed texture
@@ -213,6 +218,7 @@ export class WaterView {
     }
     if (sceneData) {
       // Read when the material is built, so it has to be in place before the scene.
+      this.shading.walled = look.basin !== undefined;
       this.follow(look);
       this.splats.setScene(sceneData);
       this.mirrorSplats.setScene(firstSplats(sceneData, look.mirrorSplats, look.staticCount), this.splats.sharedData);
@@ -233,6 +239,13 @@ export class WaterView {
     }
     this.balls = this.createBalls(sim.ballAttribute);
     this.group.add(this.balls);
+    if (this.basin) {
+      this.group.remove(this.basin.mesh);
+      this.basin.dispose();
+    }
+    this.basin = look.basin ? new Basin(shading, look.basin) : null;
+    if (this.basin) this.group.add(this.basin.mesh);
+    shading.rim.value = look.basin?.rim ?? 0;
   }
 
   /** Shows the pouring stream above the hose, or hides it. */
@@ -403,7 +416,7 @@ export class WaterView {
     wide.updateMatrixWorld(true);
     this.viewProjection.multiplyMatrices(wide.projectionMatrix, wide.matrixWorldInverse);
     const inside = this.poolSplats ?? this.splats;
-    if (this.clear) inside.update(wide, bw, bh);
+    if (this.clear && !this.basin) inside.update(wide, bw, bh);
     this.aimMirror(camera);
     this.mirrorSplats.update(this.mirrorCamera, mw, mh);
 
@@ -435,7 +448,7 @@ export class WaterView {
       if (renderBelow) {
         this.shading.pass.value = WATER_PASS.below;
         this.splats.mesh.visible = false;
-        inside.mesh.visible = true;
+        inside.mesh.visible = this.basin === null;
         renderer.setRenderTarget(this.below);
         // Nothing shows through a murky lake, so its 4×4 target is cleared once and skipped thereafter.
         if (this.clear) renderer.render(scene, wide);
@@ -497,6 +510,7 @@ export class WaterView {
     this.splats.dispose();
     this.mirrorSplats.dispose();
     this.poolSplats?.dispose();
+    this.basin?.dispose();
     this.shading.dispose();
     this.below.dispose();
     this.mirror.dispose();

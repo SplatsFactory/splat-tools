@@ -8,6 +8,8 @@ export * from './fixSky';
 export * from './shore';
 export * from './spillWall';
 export * from './clearWater';
+export * from './pool';
+export * from './poolFloor';
 export * from './scanShell';
 export * from './waterBody';
 export * from './level';

@@ -45,6 +45,8 @@ export interface WaterSetup {
   readonly look?: Partial<WaterLook>;
   /** Width of the border where waves run out, for a lake wider than what is simulated. */
   readonly openBorder?: number;
+  /** Strength of the breeze on a lake. Without one its waves are only drawn, and bend no light. */
+  readonly breeze?: number;
   /** Size of the balls relative to life. */
   readonly ballScale?: number;
   /** Where balls drop on a lake or at a spring. */

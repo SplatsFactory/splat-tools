@@ -167,6 +167,9 @@ export class WaterSim {
     const storage = (label: string, bytes: number, usage = 0) =>
       own(device.createBuffer({ label, size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | usage }));
     const bedBuffer = own(uploadStorageBuffer(device, 'water-bed', bedData));
+    // Light in a pool goes by its floor, also where the water has a wall.
+    const { under } = bed;
+    const litBuffer = under ? own(uploadStorageBuffer(device, 'water-bed', bedData.map((v, i) => (i % 4 === 0 ? under[i / 4] : v)))) : bedBuffer;
     this.depth = [
       storage('water-depth-a', cells * 4, GPUBufferUsage.COPY_SRC),
       storage('water-depth-b', cells * 4, GPUBufferUsage.COPY_SRC)
@@ -248,7 +251,7 @@ export class WaterSim {
     const publishGroups = both(publishLayout, (now) => [bedBuffer, now, pushed, seen, fresh, surface.view]);
     const lightLayout = layoutOf(['ro', 'rw', 'ro', 'tex', 'sampler', 'out']);
     const lightGroups = [
-      group(lightLayout, [bedBuffer, this.landed, this.balls, surface.view, sampler, caustics.view])
+      group(lightLayout, [litBuffer, this.landed, this.balls, surface.view, sampler, caustics.view])
     ];
     this.stages = {
       displace: stage(step, 'displace', stepLayout, stepGroups),
@@ -327,7 +330,8 @@ export class WaterSim {
     u.set([this.causticSize[0], this.causticSize[1], this.photonCount[0], this.photonCount[1]], 28);
     this.breezeClock += seconds;
     f.set([this.texel, this.photonSpacing, this.margin, this.breezeClock], 32);
-    f.set([this.openCells, this.breeze, this.inflow, this.bed.feed ? 1 : 0], 36);
+    f.set([this.openCells, this.breeze, this.inflow, this.bed.feed || this.bed.under ? 1 : 0], 36);
+    f.set([this.bed.under ? 1 : 0, this.bed.coping ?? 0], 40);
     this.device.queue.writeBuffer(this.paramsBuffer, 0, this.params);
 
     if (seconds > 0 && this.ballCount > 0) {

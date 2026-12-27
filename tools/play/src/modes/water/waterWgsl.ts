@@ -3,7 +3,7 @@ export const MAX_BALLS = 12;
 /** Floats per ball: position + radius, velocity + density, rotation, kind. */
 export const BALL_FLOATS = 16;
 /** Bytes of the `Params` uniform below. */
-export const WATER_PARAMS_BYTES = 160;
+export const WATER_PARAMS_BYTES = 176;
 
 /** Water piled up over the still level carries waves too, but no more of it than the time step allows for. */
 export const WAVE_HEAP = 0.15;
@@ -20,6 +20,7 @@ struct Params {
   caustic: vec4<u32>,  // map size x, z, photons x, z
   photon: vec4<f32>,   // map texel size, photon spacing, margin, breeze clock
   open: vec4<f32>,     // cells along the border that swallow waves, breeze strength, inflow in cubic meters per second, 1 on sloping ground
+  pool: vec4<f32>,     // 1 between walls, how far they stand over the water, unused, unused
 }
 struct Ball {
   pos: vec4<f32>,      // center, radius
@@ -406,6 +407,22 @@ fn breeze(p: vec2<f32>, t: f32) -> vec3<f32> {
   return sum;
 }
 
+/** The same in a pool under an open sky: more waves of more sizes, so the light on its floor never makes a lattice. */
+fn poolBreeze(spot: vec2<f32>, t: f32) -> vec3<f32> {
+  let p = spot + 0.12 * vec2<f32>(sin(spot.y * 1.7 + t * 0.21), sin(spot.x * 2.1 - t * 0.17));
+  var sum = vec3<f32>(0.0);
+  for (var k = 0u; k < 14u; k++) {
+    let f = f32(k);
+    let angle = 0.4 + f * 2.399963;
+    let wave = 6.28318 / (0.95 * pow(0.885, f));
+    let dir = vec2<f32>(cos(angle), sin(angle));
+    let phase = dot(dir, p) * wave - sqrt(9.81 * wave) * 0.62 * t + f * 2.7;
+    let steep = 0.017 * (0.62 + 0.38 * sin(t * 0.23 + f * 1.9 + dot(p, dir.yx) * 0.7));
+    sum += vec3<f32>(sin(phase) / wave, cos(phase) * dir) * steep;
+  }
+  return sum;
+}
+
 @compute @workgroup_size(8, 8)
 fn publish(@builtin(global_invocation_id) id: vec3<u32>) {
   if (id.x >= P.grid.x || id.y >= P.grid.y) { return; }
@@ -424,7 +441,8 @@ fn publish(@builtin(global_invocation_id) id: vec3<u32>) {
     let d = level_at(x - 1, z + 1, s.x) + 2.0 * level_at(x, z + 1, s.x) + level_at(x + 1, z + 1, s.x);
     slope = vec2<f32>(r - l, d - u) / (8.0 * P.domain.z);
     // A thin film has no room for waves.
-    let air = breeze(cellCenter(id.x, id.y), P.photon.w) * smoothstep(0.01, 0.12, s.x - min(bed[c].x, s.x - 0.12 * bed[c].y)) * P.open.y;
+    let blown = select(breeze(cellCenter(id.x, id.y), P.photon.w), poolBreeze(cellCenter(id.x, id.y), P.photon.w), P.pool.x > 0.5);
+    let air = blown * smoothstep(0.01, 0.12, s.x - min(bed[c].x, s.x - 0.12 * bed[c].y)) * P.open.y;
     height = rounded(height + air.x, bed[c].z);
     slope += air.yz;
   }
@@ -478,6 +496,12 @@ fn bedNear(p: vec2<f32>) -> f32 {
   return mix(mix(ground(c), ground(c + 1u), f.x), mix(ground(c + P.grid.x), ground(c + P.grid.x + 1u), f.x), f.y);
 }
 
+fn walled(p: vec2<f32>) -> bool {
+  let g = (p - P.domain.xy) / P.domain.z;
+  if (any(g < vec2<f32>(0.0)) || any(g >= vec2<f32>(P.grid.xy))) { return true; }
+  return bed[at(u32(g.x), u32(g.y))].y > 0.5;
+}
+
 fn deposit(x: i32, z: i32, energy: f32) {
   if (x < 0 || z < 0 || x >= i32(P.caustic.x) || z >= i32(P.caustic.y)) { return; }
   atomicAdd(&landed[u32(z) * P.caustic.x + u32(x)], u32(energy * UNIT + 0.5));
@@ -498,6 +522,8 @@ fn shaded(origin: vec3<f32>, dir: vec3<f32>, reach: f32) -> f32 {
 fn photons(@builtin(global_invocation_id) id: vec3<u32>) {
   if (id.x >= P.caustic.z || id.y >= P.caustic.w) { return; }
   let p = P.domain.xy - P.photon.z + (vec2<f32>(id.xy) + 0.5) * P.photon.y;
+  // The walls of a pool keep out the light that lands beside it, and their edge shades the water behind.
+  if (P.pool.x > 0.5 && (walled(p) || walled(p + P.sun.xz / P.sun.y * P.pool.y))) { return; }
   let uv = (p - P.domain.xy) / (vec2<f32>(P.grid.xy) * P.domain.z);
   let sun = P.sun.xyz;
   var top = P.level.x;

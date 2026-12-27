@@ -1,6 +1,6 @@
 import type { SplatCloudForCollision } from './collisionHull';
 import { scanExtent, type ScanExtent } from './shore';
-import { columnAt, dropHeight, edgeAt, edgeSpot, faceAt, insideOutline, type EdgeSpot, type Spill } from './spillWall';
+import { columnAt, distanceToOutline, dropHeight, edgeAt, edgeSpot, faceAt, insideOutline, type EdgeSpot, type Spill } from './spillWall';
 
 /** Everything a splat scene holds, as flat arrays. */
 export interface SplatCloud extends SplatCloudForCollision {
@@ -17,6 +17,8 @@ export interface ScannedWater {
   readonly spill?: Spill;
   /** Stretch of the spill that was dry, as shares of its length. Its stone goes behind the falls. */
   readonly dry?: readonly [number, number];
+  /** Height of the coping around a pool. A pool is emptied all the way up to it. */
+  readonly rim?: number;
 }
 
 export interface ClearedScan {
@@ -37,11 +39,13 @@ const FACE_BAND = 0.0073;
 /** How far copied stone may stand out from the wall, as a share of its height. The falls stand off three times that. */
 const FLUSH = 0.0045;
 const LIP_HAZE = 0.04;
+/** How far in from the edge of a pool the scan still holds the face of its coping, as a share of how high that stands over the water. */
+const COPING = 1;
 
 /** Takes scanned water out of a scan. The scan itself is left as it was. */
 export function clearWater(cloud: SplatCloud, water: ScannedWater, extent: ScanExtent = scanExtent(cloud)): ClearedScan {
   const { long } = extent;
-  const { level, outline, spill, dry } = water;
+  const { level, outline, spill, dry, rim } = water;
   const { count, positions, scales, opacities } = cloud;
   const drop = new Uint8Array(count);
   const inside = new Uint8Array(count);
@@ -68,9 +72,20 @@ export function clearWater(cloud: SplatCloud, water: ScannedWater, extent: ScanE
     const column = columnAt(spill.wall, spot.along);
     return spot.away > spill.wall.offset[column] + faceAt(spill.wall, column, under) - long * FACE_BAND;
   };
+  /** What a pool keeps: the face of its coping, and solid things that stand or hang over it, such as a ladder. */
+  const standsOverPool = (i: number) => {
+    const [x, y, z] = [positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]];
+    const over = rim! - level;
+    if (y > rim!) return opacities[i] > 0.4 && biggest(i) < over * 2;
+    return y > level + over * 0.35 && biggest(i) < over && distanceToOutline(outline, x, z) < over * COPING;
+  };
   for (let i = 0; i < count; i++) {
     if (!inside[i] || inWall(i)) continue;
     const y = positions[i * 3 + 1];
+    if (rim !== undefined) {
+      drop[i] = standsOverPool(i) ? 0 : 1;
+      continue;
+    }
     // Mirror images under the surface, and over open water everything: only glare and haze float there.
     if (y < level - long * UNDER || bank[cellOf(i)] < 2) drop[i] = 1;
     else if (y < level + long * LOW_HAZE && (opacities[i] < 0.2 || (opacities[i] < 0.6 && biggest(i) > long * 0.0056))) drop[i] = 1;

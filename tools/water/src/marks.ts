@@ -4,8 +4,11 @@ import { insideOutline, pointAtShare, type Point2, type ScanExtent } from '@spla
 import type { SplatView } from '../../play/src/splat/SplatView';
 
 /** What a click or a drag marks. */
-export const MARKS = ['Outline', 'Spill Edge', 'Source', 'Dry Patch'] as const;
+export const MARKS = ['Outline', 'Spill Edge', 'Source', 'Dry Patch', 'Steps', 'Slope'] as const;
 export type Mark = (typeof MARKS)[number];
+const OF_A_LAKE: readonly Mark[] = ['Outline', 'Spill Edge', 'Source', 'Dry Patch'];
+const OF_A_POOL: readonly Mark[] = ['Outline', 'Steps', 'Slope'];
+export const marksOf = (body: WaterBodyV1): readonly Mark[] => (body.pool ? OF_A_POOL : OF_A_LAKE);
 
 const BLUE = '#22c1f1';
 const PALE = '#8fdcf5';
@@ -35,6 +38,8 @@ export interface MarksAsk {
   spill(from: Point2, to: Point2): void;
   dry(from: number, to: number): void;
   source(ray: T.Ray): void;
+  steps(from: Point2, to: Point2): void;
+  slope(from: Point2, to: Point2): void;
 }
 
 interface Spot {
@@ -59,7 +64,7 @@ export class Marks {
   private readonly pen: CanvasRenderingContext2D;
   private readonly water = new T.Group();
   private down: { readonly x: number; readonly y: number; readonly id: number; drag: Drag | null; moved: boolean } | null = null;
-  /** First of the two clicks that mark a spill or a dry stretch. */
+  /** First of the two clicks that mark a spill, a dry stretch, steps or a slope. */
   private first: { readonly at: Point2; readonly share: number } | null = null;
   private hover: Spot | null = null;
 
@@ -276,6 +281,17 @@ export class Marks {
       const { first } = this;
       this.first = first ? null : { at, share: 0 };
       if (first) this.ask.spill(first.at, at);
+    } else if (view.mark === 'Steps') {
+      const { at } = this.nearestOn(this.rim(body), to);
+      const { first } = this;
+      this.first = first ? null : { at, share: 0 };
+      if (first) this.ask.steps(first.at, at);
+    } else if (view.mark === 'Slope') {
+      const at = this.onWater(ev, body);
+      const { first } = this;
+      if (!at) return;
+      this.first = first ? null : { at, share: 0 };
+      if (first) this.ask.slope(first.at, at);
     } else if (view.mark === 'Dry Patch' && body.spill) {
       const { at, share } = this.nearestOn(body.spill.line, to);
       const { first } = this;
@@ -364,6 +380,19 @@ export class Marks {
       this.line([body.source, [x, body.level, z]], BLUE, 2, [4, 6]);
       this.dot(body.source, BLUE, 7);
     }
+    const { slope, steps = [] } = body.pool ?? {};
+    const flat = ([x, z]: Point2): Vec3 => [x, body.level, z];
+    for (const { line } of steps) {
+      const [a, b] = line.map(flat);
+      this.line([a, b], ORANGE, on ? 3 : 2);
+      if (on) for (const end of [a, b]) this.dot(end, ORANGE, mark === 'Steps' ? 7 : 5);
+    }
+    if (slope && on) {
+      const [a, b] = slope.map(([x, , z]) => flat([x, z]));
+      this.line([a, b], DRY, 2, [4, 6]);
+      this.dot(a, DRY, 4);
+      this.dot(b, DRY, 7);
+    }
     if (!on || mark !== 'Outline') return;
     for (const k of this.loosePoints(body)) this.dot([body.outline[k][0], body.level, body.outline[k][1]], BLUE, 5);
   }
@@ -378,6 +407,10 @@ export class Marks {
     }
     const { first, hover } = this;
     if (!first) return;
+    if (mark === 'Slope') {
+      this.dot(flat(first.at), DRY, 4);
+      return;
+    }
     const line = mark === 'Dry Patch' && body.spill ? body.spill.line : this.rim(body);
     const color = mark === 'Dry Patch' ? DRY : ORANGE;
     this.dot(flat(first.at), color, 7);
