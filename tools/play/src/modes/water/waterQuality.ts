@@ -237,7 +237,7 @@ export interface GovernorOptions {
   readonly fastMs?: number;
   /** Sampling window required before stepping down (ms). Default 2000 ms. */
   readonly downWindowMs?: number;
-  /** Minimum frames in the window before stepping down. Default 24. */
+  /** Minimum frames in the window before stepping down. Default 8 (works down to 4 fps within 2 s). */
   readonly minDownFrames?: number;
   /** Continuous fast duration required before stepping back up (ms). Default 8000 ms. */
   readonly upHoldMs?: number;
@@ -287,7 +287,7 @@ export class WaterQualityGovernor {
     this.slowMs = options.slowMs ?? 42;
     this.fastMs = options.fastMs ?? 20;
     this.downWindowMs = options.downWindowMs ?? 2000;
-    this.minDownFrames = options.minDownFrames ?? 24;
+    this.minDownFrames = options.minDownFrames ?? 8;
     this.upHoldMs = options.upHoldMs ?? 8000;
     this.maxUpHoldMs = options.maxUpHoldMs ?? 300_000;
     this.backoffFactor = options.backoffFactor ?? 4;

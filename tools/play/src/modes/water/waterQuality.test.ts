@@ -122,6 +122,14 @@ describe('WaterQualityGovernor', () => {
     expect(gov.currentLevel).toBe(3);
   });
 
+  it('steps down promptly even when a slow device runs below 12 fps (100 ms/frame)', () => {
+    const gov = new WaterQualityGovernor({ initialLevel: 0 });
+    gov.warmup(0, 500);
+    const { changes } = runFor(gov, 0, 3_500, 100);
+    expect(changes).toEqual([1]);
+    expect(gov.currentLevel).toBe(1);
+  });
+
   it('recovers back to level 0 after repeated separate busy moments', () => {
     const gov = new WaterQualityGovernor({ initialLevel: 0 });
     gov.warmup(0, 500);
