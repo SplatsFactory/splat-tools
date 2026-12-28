@@ -1,7 +1,7 @@
 import type { Args, Look, OpenSplat } from '@splat-tools/ui';
 import type { PlayRuntime } from './playRuntime';
 
-/** `drop` puts fabric on the open splat, `hang` hangs a cloth in a studio, `squish` makes the splat soft. */
+/** `drop` puts fabric on the open splat, `hang` hangs a cloth where the open splat has a place for one, `squish` makes the splat soft. */
 export type PlayModeId = 'drop' | 'hang' | 'squish';
 
 export interface PlayModeHost {

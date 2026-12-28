@@ -28,7 +28,7 @@ export function mountSplatMenu(hub: Hub, opener: HTMLButtonElement, input: HTMLI
     );
     element.innerHTML =
       `<button type="button" class="primary" data-action="open">Open Splat</button><small class="ui-note" role="alert"></small>` +
-      `<section>${title('Examples')}${rows.join('')}</section>` +
+      `<section>${title('Examples')}<div class="examples">${rows.join('')}</div></section>` +
       (splat
         ? `<section>${title('This Splat')}<dl><dt>Splats</dt><dd data-count></dd><dt>Size</dt><dd data-size></dd></dl>` +
           `${slider('straighten', 'Straighten', -45, 45, 0.1)}${button('Flip')}</section>`

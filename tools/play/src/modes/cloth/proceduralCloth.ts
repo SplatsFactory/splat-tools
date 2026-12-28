@@ -246,8 +246,8 @@ export function generateProceduralClothSplats(
   }
 
   const spacing = Math.sqrt(cumArea / targetCount);
-  const majorAxis = 1.65 * spacing;
-  const minorAxis = 0.95 * spacing;
+  const majorAxis = 1.3 * spacing;
+  const minorAxis = 0.8 * spacing;
   const thickness = 0.28 * spacing;
 
   const count = targetCount;
@@ -283,7 +283,8 @@ export function generateProceduralClothSplats(
     const uv1: [number, number] = [uvs[i1 * 2], uvs[i1 * 2 + 1]];
     const uv2: [number, number] = [uvs[i2 * 2], uvs[i2 * 2 + 1]];
 
-    const [b0, b1, b2] = stratifiedBarycentric(prng.next(), prng.next());
+    // Spread evenly (the R2 sequence) instead of by chance, so small splats leave no holes.
+    const [b0, b1, b2] = stratifiedBarycentric((i * 0.7548776662466927) % 1, (i * 0.5698402909980532) % 1);
     const pos: ClothVec3 = [
       b0 * p0[0] + b1 * p1[0] + b2 * p2[0],
       b0 * p0[1] + b1 * p1[1] + b2 * p2[1],

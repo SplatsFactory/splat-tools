@@ -3,7 +3,7 @@ import type { History, SolidState, Spot } from '@splat-tools/io';
 
 /** What the hub and the pages agree on. Types only, so the hub entry stays small. */
 
-export type ExampleId = 'dam' | 'sr22' | 'bear' | 'atelier' | 'spring';
+export type ExampleId = 'dam' | 'sr22' | 'bear' | 'atelier' | 'spring' | 'hill' | 'window' | 'pumpkin';
 
 /** One step of putting a second splat on the open one. Points are in the coordinates of their files. */
 export interface MergeStep {

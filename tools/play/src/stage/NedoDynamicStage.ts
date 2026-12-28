@@ -284,51 +284,6 @@ export class NedoDynamicStage {
   }
 
   /**
-   * Populates the Cirrus SR-22 real-splat showcase:
-   * - Flowing cobalt silk cover draping smoothly across the SR-22 canopy & windscreen
-   * - Warm oatmeal-terracotta linen tarp draping over the right wing
-   * - Archival & blueprint paper sheets fluttering onto the wing and tarmac
-   */
-  public populateSr22Showcase(): void {
-    // 1. Cobalt silk canopy cover dropping onto the SR-22 cockpit & gullwing doors
-    this.dropSilkSheet([-0.15, 1.38, 0.56], 1.32, 1.32);
-    if (this.world.backend === 'cpu-ref') {
-      // Keep CPU fallback interactive by pairing 1 silk canopy drape with 1 paper sheet
-      this.tossPaperSheet([-1.15, 1.24, 0.35], [0.22, -0.06, 0.16]);
-      return;
-    }
-    // 2. Linen cover draping over the right wing
-    this.dropLinenDrape([1.15, 0.88, 0.46]);
-    // 3. Flight-plan & blueprint paper sheets gliding onto the left wing & cowling
-    this.tossPaperSheet([-1.15, 1.24, 0.35], [0.22, -0.06, 0.16]);
-    this.tossPaperSheet([0.25, 1.48, 1.15], [-0.28, -0.08, 0.25]);
-  }
-
-  /**
-   * Populates the initial curated Atelier scene so the user immediately sees
-   * depth compositing, trimesh BVH draping, curtain breeze, and paper landing on load!
-   */
-  public populateInitialShowcase(): void {
-    // 1. Hang the gallery curtain along the brass rail in the back
-    this.spawnCurtain();
-    // 2. Drop a luminous indigo-cobalt silk sheet directly over the fluted pedestal & basalt orb
-    this.dropSilkSheet([
-      this.layout.pedestal.center[0],
-      this.layout.orb.center[1] + this.layout.orb.radius + 0.34,
-      this.layout.pedestal.center[2] + 0.03,
-    ]);
-    // 3. Toss one crisp drafting paper sheet gliding gently onto the oak studio table
-    this.tossPaperSheet(
-      [
-        this.layout.table.center[0] - 0.25,
-        this.layout.table.center[1] + this.layout.table.halfExtents[1] + 0.42,
-        this.layout.table.center[2] - 0.14,
-      ],
-      [0.42, -0.1, 0.22],
-    );
-  }
-
-  /**
    * Drops a flowing silk sheet above the sculpted pedestal (or custom target).
    */
   public dropSilkSheet(

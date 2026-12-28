@@ -7,6 +7,7 @@ import {
   row,
   wantsPerf,
   type Args,
+  type OpenSplat,
   type Page,
   type PageCommand,
   type ToolHost
@@ -24,11 +25,12 @@ export interface PlayPage {
   readonly id: string;
   readonly panel: string;
   readonly modes: Readonly<Partial<Record<PlayModeId, PlayModeLoader>>>;
-  readonly first: PlayModeId;
+  /** The mode for a splat. */
+  first(splat: OpenSplat): PlayModeId;
   /** The mode that also works in browsers without WebGPU. */
   readonly plain?: PlayModeId;
-  /** What it can do besides what every page with physics can. Without `mode` it goes to the one that is open. */
-  readonly commands: Readonly<Record<string, Omit<PageCommand, 'run'> & { readonly mode?: PlayModeId }>>;
+  /** What it can do besides what every page with physics can. */
+  readonly commands: Readonly<Record<string, Omit<PageCommand, 'run'>>>;
   /** Buttons, and the command each one gives. */
   readonly press: Readonly<Record<string, (state: State) => readonly [command: string, args?: Args]>>;
   /** Sliders. Null to wait until the person lets go. */
@@ -78,7 +80,7 @@ export function mountPlay(root: HTMLElement, host: ToolHost, page: PlayPage): Pa
   }
 
   /** The mode that does something, opened if it was not. */
-  async function use(id = modes?.active?.modeId ?? page.first): Promise<PlayModeController> {
+  async function use(id = modes?.active?.modeId ?? page.first(splat)): Promise<PlayModeController> {
     const mode = await modes?.switchTo(id);
     if (!mode) throw new Error(`${splat.name} is still loading`);
     frame.say('');
@@ -91,10 +93,7 @@ export function mountPlay(root: HTMLElement, host: ToolHost, page: PlayPage): Pa
     return runtime;
   };
 
-  const own = Object.entries(page.commands).map(([name, { mode, ...rest }]): [string, PageCommand] => [
-    name,
-    { ...rest, run: async (args) => (await use(mode)).run(name, args) }
-  ]);
+  const own = Object.entries(page.commands).map(([name, rest]): [string, PageCommand] => [name, { ...rest, run: async (args) => (await use()).run(name, args) }]);
   const commands = pageCommands(
     host,
     page.id,
@@ -250,7 +249,7 @@ export function mountPlay(root: HTMLElement, host: ToolHost, page: PlayPage): Pa
   }
 
   refresh();
-  void start(page.first);
+  void start(page.first(splat));
 
   return {
     canvas: () => frame.canvas,
