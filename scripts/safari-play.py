@@ -153,6 +153,16 @@ try:
             if run('squish', 'getPerf')['splatCount'] < 10000:
                 raise RuntimeError(example + ' did not load')
             click('Bounce')
+        # The places with a cloth of their own.
+        for example, cloth in (('hill', 'flag'), ('window', 'curtain'), ('pumpkin', 'drape')):
+            run('hub', 'openExample', id=example)
+            if example == 'hill':
+                run('hub', 'go', page='cloth')
+            drawn('cloth')
+            hung = run('cloth', 'getState').get('cloth')
+            if hung != cloth:
+                raise RuntimeError(example + ' shows ' + str(hung))
+            click('Gust')
         # Two made-up splats that belong together, with their spots.
         go('merge')
         run('merge', 'load_synthetic', spots=True)
