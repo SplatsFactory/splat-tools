@@ -675,10 +675,13 @@ function lerpRgb(
   ];
 }
 
-/** Trees and dark ground stand in front of many horizons. A sky in their color would be green or brown. */
+/**
+ * Trees and dark ground stand in front of many horizons. A sky in their color would be green or brown, or yellow after
+ * sunlit leaves, which are as red as they are green. Blue, white, gray and sunset pass. Splats Factory has the same rule.
+ */
 function couldBeSky(r: number, g: number, b: number): boolean {
   const bright = 0.2126 * r + 0.7152 * g + 0.0722 * b >= 0.4;
-  return bright && g <= Math.max(r, b) + 0.02;
+  return bright && g <= (r + b) / 2 + 0.03;
 }
 
 function styleAtmosphereColors(
@@ -1181,6 +1184,7 @@ export async function analyzeFixSky(
 
   // Pass 2: Horizon-ring color bins (36) + Azimuth×Elevation occupancy map (72×36)
   const horizonStride = Math.max(1, Math.ceil(effectiveParentCount / HORIZON_SAMPLE_TARGET));
+  let bandSamples = 0;
   const binR: number[][] = Array.from({ length: FIX_SKY_AZIMUTH_BINS }, () => []);
   const binG: number[][] = Array.from({ length: FIX_SKY_AZIMUTH_BINS }, () => []);
   const binB: number[][] = Array.from({ length: FIX_SKY_AZIMUTH_BINS }, () => []);
@@ -1259,6 +1263,7 @@ export async function analyzeFixSky(
             const r = clamp01(0.5 + SH_C0 * dc0);
             const g = clamp01(0.5 + SH_C0 * dc1);
             const b = clamp01(0.5 + SH_C0 * dc2);
+            bandSamples += 1;
             if (couldBeSky(r, g, b)) {
               binR[hBin].push(r);
               binG[hBin].push(g);
@@ -1271,28 +1276,31 @@ export async function analyzeFixSky(
     options.onProgress?.(0.35 + ((chunk.startVertex + chunk.vertexCount) / effectiveParentCount) * 0.4);
   }
 
+  // A few flowers or a fence post don't decide the color of a whole direction: it follows its neighbors.
+  const totalHorizonSamples = binR.reduce((sum, bin) => sum + bin.length, 0);
+  const enough = totalHorizonSamples / Math.max(1, binR.filter((bin) => bin.length > 0).length) / 4;
   let populatedAzimuthBins = 0;
-  let totalHorizonSamples = 0;
   const binMedians: Array<[number, number, number] | null> = new Array(FIX_SKY_AZIMUTH_BINS).fill(null);
   for (let b = 0; b < FIX_SKY_AZIMUTH_BINS; b += 1) {
-    if (binR[b].length > 0) {
+    if (binR[b].length > 0 && binR[b].length >= enough) {
       populatedAzimuthBins += 1;
-      totalHorizonSamples += binR[b].length;
       binMedians[b] = [medianOf(binR[b]), medianOf(binG[b]), medianOf(binB[b])];
     }
   }
 
   const usedFallbackHorizonColor = populatedAzimuthBins < 3 || totalHorizonSamples < 6;
   const rawHorizonBins: Array<[number, number, number]> = new Array(FIX_SKY_AZIMUTH_BINS);
+  const fallback = FALLBACK_HORIZON_RGB[config.style];
+  // Where hardly anything at the horizon could be sky, most of what could isn't either.
+  const trust = Math.min(1, totalHorizonSamples / Math.max(1, bandSamples) / 0.25);
   if (usedFallbackHorizonColor) {
-    const fallback = FALLBACK_HORIZON_RGB[config.style];
     for (let b = 0; b < FIX_SKY_AZIMUTH_BINS; b += 1) {
       rawHorizonBins[b] = [...fallback];
     }
   } else {
     for (let b = 0; b < FIX_SKY_AZIMUTH_BINS; b += 1) {
       if (binMedians[b]) {
-        rawHorizonBins[b] = [...binMedians[b]!];
+        rawHorizonBins[b] = lerpRgb(fallback, binMedians[b]!, trust);
         continue;
       }
       // Circular interpolation between nearest populated CCW and CW bins
@@ -1306,7 +1314,7 @@ export async function analyzeFixSky(
       }
       const prevColor = binMedians[(b - dPrev + FIX_SKY_AZIMUTH_BINS) % FIX_SKY_AZIMUTH_BINS]!;
       const nextColor = binMedians[(b + dNext) % FIX_SKY_AZIMUTH_BINS]!;
-      rawHorizonBins[b] = lerpRgb(prevColor, nextColor, dPrev / (dPrev + dNext));
+      rawHorizonBins[b] = lerpRgb(fallback, lerpRgb(prevColor, nextColor, dPrev / (dPrev + dNext)), trust);
     }
   }
 
