@@ -26,7 +26,7 @@ interface Place {
   readonly shift: Vec3;
 }
 
-/** Views and first throws for the two examples that were made in meters to begin with. */
+/** Views of the two examples that were made in meters to begin with. */
 const MADE_TO_SIZE: Readonly<Record<string, Look>> = {
   sr22: { eye: [3.45, 1.72, 2.65], target: [-0.12, 0.56, 0.38] },
   atelier: { eye: [-0.65, 1.72, 3.15], target: [0.15, 0.92, -0.05] }
@@ -94,9 +94,9 @@ export async function createDropMode(host: PlayModeHost): Promise<PlayModeContro
   scene.add(splats.mesh, stage.dynamicsGroup, stage.proxies.group);
 
   const home = madeToSize ? MADE_TO_SIZE[splat.id] : { eye: into(place, homeLook(shown).eye), target: into(place, homeLook(shown).target) };
-  const start = host.look ? { eye: into(place, host.look.eye), target: into(place, host.look.target) } : home;
+  const from = host.look ? { eye: into(place, host.look.eye), target: into(place, host.look.target) } : home;
   const long = shown.shape.long * place.scale;
-  runtime.configureCamera(start.eye, start.target, {
+  runtime.configureCamera(from.eye, from.target, {
     fov: 45,
     near: 0.05,
     far: Math.max(60, long * 4),
@@ -114,12 +114,12 @@ export async function createDropMode(host: PlayModeHost): Promise<PlayModeContro
 
   let wind = 0.35;
   let disposed = false;
-  /** Highest points of everything solid, to drop things from above it. */
-  let solid: Float32Array;
+  /** The shell, to drop things from above it. */
+  let solid: { readonly positions: Float32Array; readonly indices: Uint32Array };
 
   function makeSolid(): void {
     const { hull } = shellOf(shown, settings);
-    solid = allInto(place, hull.positions);
+    solid = { positions: allInto(place, hull.positions), indices: hull.indices };
     const { proxies } = stage;
     proxies.clearAll();
     proxies.addProxy({
@@ -143,7 +143,7 @@ export async function createDropMode(host: PlayModeHost): Promise<PlayModeContro
         rotationY: 0,
         dimensions: [1, 1, 1],
         friction: 0.58,
-        customTrimesh: { positions: solid, indices: hull.indices }
+        customTrimesh: solid
       });
     for (const e of entries)
       proxies.addProxy({
@@ -160,46 +160,67 @@ export async function createDropMode(host: PlayModeHost): Promise<PlayModeContro
     proxies.setDebugMode('hidden');
   }
 
-  /** A spot in the air over the middle of the view, and under the ceiling if there is one. */
-  function above(): Vec3 {
+  /**
+   * A spot in the air over the top of what is in the middle of the view, and under the ceiling if there is one.
+   * A little to the back, so that a face stays free.
+   */
+  function above(back = 0.14): Vec3 {
     const { target } = orbit;
     const near = 0.35;
-    let top = target.y;
-    let ceiling = Infinity;
-    const see = (y: number) => {
-      if (y < target.y + 1) top = Math.max(top, y);
-      else ceiling = Math.min(ceiling, y);
-    };
-    for (let i = 0; i < solid.length; i += 3) if (Math.hypot(solid[i] - target.x, solid[i + 2] - target.z) < near) see(solid[i + 1]);
+    const by = (x: number, z: number) => Math.hypot(x - target.x, z - target.z);
+    const { positions: p, indices } = solid;
+    /** Heights of what faces up, and of what faces down, such as a ceiling. The top of a head is no ceiling. */
+    const up = [target.y];
+    const down: number[] = [];
+    for (let t = 0; t < indices.length; t += 3) {
+      const [a, b, c] = [indices[t] * 3, indices[t + 1] * 3, indices[t + 2] * 3];
+      if (by(p[a], p[a + 2]) > near) continue;
+      const facing = (p[b + 2] - p[a + 2]) * (p[c] - p[a]) - (p[b] - p[a]) * (p[c + 2] - p[a + 2]);
+      (facing > 0 ? up : down).push(p[a + 1]);
+    }
     for (const e of entries) {
       const [x, y, z] = into(place, e.position);
       const reach = Math.max(...e.dimensions) * place.scale;
-      if (Math.hypot(x - target.x, z - target.z) < near + reach) see(y + reach);
+      if (by(x, z) < near + reach) up.push(y + reach);
     }
-    const aside = () => (Math.random() - 0.5) * 0.16;
-    return [target.x + aside(), Math.min(top + 0.4, ceiling - 0.15), target.z + aside()];
+    // A ceiling is over one's head, with a room's worth of air under it.
+    const ceiling = Math.min(...down.filter((y) => y > Math.max(target.y + 1, camera.position.y) && !up.some((u) => u < y && u > y - 0.5)));
+    const top = Math.max(...up.filter((y) => y < ceiling));
+    // Over the middle of that top, such as a head, or it slides off the side one looks from.
+    const middle = [0, 0, 0];
+    for (let i = 0; i < p.length; i += 3) {
+      if (by(p[i], p[i + 2]) > 2 * near || p[i + 1] > top || p[i + 1] < top - 0.3) continue;
+      middle[0] += p[i];
+      middle[1] += p[i + 2];
+      middle[2]++;
+    }
+    const [x, z] = middle[2] ? [middle[0] / middle[2], middle[1] / middle[2]] : [target.x, target.z];
+    const { x: ex, z: ez } = camera.position;
+    // In a room there may be a wall or a curtain at the back.
+    const further = (outdoors ? back : Math.min(back, 0)) / Math.max(0.2, Math.hypot(x - ex, z - ez));
+    const aside = () => (Math.random() - 0.5) * 0.12;
+    return [x + (x - ex) * further + aside(), Math.min(top + 0.4, ceiling - 0.15), z + (z - ez) * further + aside()];
   }
 
-  function drop(kind: (typeof FABRICS)[number], at: Vec3 = above()): void {
-    if (kind === 'silk') stage.dropSilkSheet(at, 1.3, 1.3);
-    else if (kind === 'linen') stage.dropLinenDrape(at);
-    else stage.tossPaperSheet([at[0] - 0.95, at[1], at[2]], [0.25, -0.06, 0.18]);
+  function drop(kind: (typeof FABRICS)[number], at?: Vec3): void {
+    if (kind === 'silk') stage.dropSilkSheet(at ?? above(), 1.3, 1.3);
+    else if (kind === 'linen') stage.dropLinenDrape(at ?? above());
+    else {
+      // Sheets are small, so a few at once, on this side where one sees them.
+      const [x, y, z] = at ?? above(-0.2);
+      for (const side of [-1, 0, 1]) stage.tossPaperSheet([x + side * 0.38, y + side * 0.06, z], [side * -0.3, 0, 0.1]);
+    }
     host.changed();
   }
 
-  /** Something to see right away. */
-  function firstThrow(): void {
-    if (madeToSize && splat.id === 'sr22') stage.populateSr22Showcase();
-    else if (madeToSize) stage.populateInitialShowcase();
-    else {
-      drop('silk');
-      drop('paper');
-    }
+  /** Nothing falls until someone drops it. Only the room has a curtain of its own. */
+  function start(): void {
+    if (madeToSize && splat.id === 'atelier') stage.spawnCurtain();
   }
 
   makeSolid();
   stage.setWindStrength(wind);
-  firstThrow();
+  start();
 
   const raycaster = new THREE.Raycaster();
   const aim = (e: PointerEvent) => {
@@ -261,7 +282,7 @@ export async function createDropMode(host: PlayModeHost): Promise<PlayModeContro
     reset() {
       stage.clearDynamics();
       stage.setPaused(false);
-      firstThrow();
+      start();
       host.changed();
     },
     look: () => ({ eye: back(place, camera.position.toArray()), target: back(place, orbit.target.toArray()) }),

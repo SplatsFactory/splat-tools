@@ -134,6 +134,8 @@ export interface CameraPresetOptions {
   minDistance?: number;
   maxDistance?: number;
   maxPolarAngle?: number;
+  /** How far around it goes to each side. All the way when left out. */
+  maxAzimuthAngle?: number;
   dampingFactor?: number;
 }
 
@@ -549,6 +551,9 @@ export class PlayRuntime {
     if (opts?.minDistance !== undefined) this.orbit.minDistance = opts.minDistance;
     if (opts?.maxDistance !== undefined) this.orbit.maxDistance = opts.maxDistance;
     if (opts?.maxPolarAngle !== undefined) this.orbit.maxPolarAngle = opts.maxPolarAngle;
+    const { maxAzimuthAngle: around = Infinity } = opts ?? {};
+    this.orbit.minAzimuthAngle = -around;
+    this.orbit.maxAzimuthAngle = around;
     if (opts?.dampingFactor !== undefined) this.orbit.dampingFactor = opts.dampingFactor;
     this.orbit.target.set(target[0], target[1], target[2]);
     this.orbit.update();

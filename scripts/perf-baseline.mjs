@@ -96,7 +96,7 @@ async function loadScan(page, tool) {
 const cases = [
   { id: 'collision-sr22', label: 'Collision · SR-22', tool: 'collision', path: '/collision?scene=sr22&perf=1', orbit: true },
   { id: 'collision-scan', label: 'Collision · large splat', tool: 'collision', path: '/collision?scene=sr22&perf=1', orbit: true, scan: true },
-  { id: 'cloth', label: 'Cloth · SR-22', tool: 'cloth', path: '/cloth?scene=sr22&perf=1', orbit: true },
+  { id: 'cloth', label: 'Cloth · SR-22', tool: 'cloth', path: '/cloth?scene=sr22&perf=1', orbit: true, first: ['drop', { kind: 'silk' }] },
   { id: 'squish', label: 'Squish · Teddy Bear', tool: 'squish', path: '/squish?scene=bear&perf=1', orbit: true },
   // The first fill pours for ten seconds, which takes extra substeps. Measure after it.
   { id: 'water-sr22', label: 'Water · SR-22', tool: 'water', path: '/water?scene=sr22&perf=1', orbit: true, settle: 12 },
@@ -117,6 +117,7 @@ for (const c of cases) {
       await loadScan(page, c.tool);
       await waitForFrames(page, c.tool, 5, 300_000);
     }
+    if (c.first) await run(page, c.tool, ...c.first);
     if (c.orbit) await run(page, c.tool, 'setAutoOrbit', { enabled: true, speed: 6 });
     await sleep((c.settle ?? 3) * 1000);
     await run(page, c.tool, 'resetPerf');

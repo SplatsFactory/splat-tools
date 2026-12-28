@@ -16,6 +16,7 @@ export interface ClothScenePresetConfig {
   readonly defaultObstacle: ClothStageObstacle;
   readonly cameraPos: ClothVec3;
   readonly cameraTarget: ClothVec3;
+  /** Sorting takes a power of two: 131,072 here, and 65,536 for a phone, which gets a third. */
   readonly targetSplats: number;
   buildMesh(): ClothMeshData;
 }
@@ -36,9 +37,9 @@ export const CLOTH_SCENE_PRESETS: Record<ClothScenePresetId, ClothScenePresetCon
     defaultWindSpeed: 6.0,
     defaultWindAngleDeg: 14,
     defaultObstacle: { enabled: false, center: [0.05, 1.15, 0.18], radius: 0.21 },
-    cameraPos: [0.46, 1.44, 2.75],
-    cameraTarget: [0.18, 1.24, 0.0],
-    targetSplats: 36000,
+    cameraPos: [0.62, 1.32, 3.3],
+    cameraTarget: [0.26, 1.12, 0.0],
+    targetSplats: 126000,
     buildMesh(): ClothMeshData {
       const segmentsX = 32;
       const segmentsY = 20;
@@ -70,12 +71,12 @@ export const CLOTH_SCENE_PRESETS: Record<ClothScenePresetId, ClothScenePresetCon
     id: 'curtain',
     label: 'Silk Curtain',
     defaultMaterial: 'silk',
-    defaultWindSpeed: 1.8,
+    defaultWindSpeed: 0.7,
     defaultWindAngleDeg: 82,
     defaultObstacle: { enabled: false, center: [0.0, 0.92, -0.18], radius: 0.22 },
-    cameraPos: [0.42, 1.18, 2.85],
-    cameraTarget: [0.22, 0.96, 0.0],
-    targetSplats: 40000,
+    cameraPos: [0.42, 1.22, 3.25],
+    cameraTarget: [0.2, 0.96, 0.0],
+    targetSplats: 126000,
     buildMesh(): ClothMeshData {
       const segmentsX = 30;
       const segmentsY = 24;
@@ -87,6 +88,11 @@ export const CLOTH_SCENE_PRESETS: Record<ClothScenePresetId, ClothScenePresetCon
         center: [0, 0.98, 0],
         orientation: 'xy'
       });
+      // Gathered on the rod, so it hangs in folds: one for every five columns, between the rings.
+      const cols = segmentsX + 1;
+      for (let i = 0; i < grid.vertexCount; i++) {
+        grid.positions[i * 3 + 2] = 0.055 * Math.sin(((i % cols) / 5) * Math.PI * 2);
+      }
       const pinnedVertices: number[] = [];
       for (let c = 0; c <= segmentsX; c++) {
         if (c === 0 || c === segmentsX || c % 5 === 0) {
@@ -113,7 +119,7 @@ export const CLOTH_SCENE_PRESETS: Record<ClothScenePresetId, ClothScenePresetCon
     defaultObstacle: { enabled: true, center: [0.0, 0.68, 0.0], radius: 0.24 },
     cameraPos: [1.45, 1.38, 1.85],
     cameraTarget: [0.22, 0.58, 0.0],
-    targetSplats: 36000,
+    targetSplats: 126000,
     buildMesh(): ClothMeshData {
       const segmentsX = 28;
       const segmentsY = 28;

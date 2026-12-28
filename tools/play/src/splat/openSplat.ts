@@ -27,7 +27,11 @@ export const EXAMPLES: Record<ExampleId, Example> = {
   sr22: { file: 'sr-22.splat', metersPerUnit: 1, eye: [4.8, 3.9, 5.5], target: [0, 1.1, 0] },
   bear: { file: 'teddy-bear.splat', metersPerUnit: 1, eye: [2.6, 3.4, 8.2], target: [0, 1.9, 0.3] },
   atelier: { metersPerUnit: 1, eye: [-0.5, 1.95, 3.6], target: [0.1, 0.35, -0.2] },
-  spring: { packed: SPRING, metersPerUnit: 1, eye: [0.45, -1.2, 5.9], target: [0.02, -1.72, 0.7], heart: { middle: [-0.046, -0.722, 1.151], reach: 3.031 } }
+  spring: { packed: SPRING, metersPerUnit: 1, eye: [0.45, -1.2, 5.9], target: [0.02, -1.72, 0.7], heart: { middle: [-0.046, -0.722, 1.151], reach: 3.031 } },
+  // Places for a hanging cloth (`clothPlaces.ts`).
+  hill: { packed: '/demos/flag-hill.ply', metersPerUnit: 1, eye: [0.62, 1.32, 3.3], target: [0.26, 1.12, 0] },
+  window: { packed: '/demos/curtain-window.ply', metersPerUnit: 1, eye: [0.42, 1.22, 3.25], target: [0.2, 0.96, 0] },
+  pumpkin: { packed: '/demos/pumpkin-patch.ply', metersPerUnit: 1, eye: [1.45, 1.38, 1.85], target: [0.22, 0.58, 0] }
 };
 
 export const isTurned = (splat: OpenSplat): boolean => !sameTurn(splat.turn, splat.usual);

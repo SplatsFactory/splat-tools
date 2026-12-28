@@ -64,11 +64,14 @@ const EXAMPLES: Hub['examples'] = [
   ['sr22', 'Cirrus SR-22'],
   ['bear', 'Teddy Bear'],
   ['atelier', 'Atelier Room'],
-  ['spring', 'Cedar Mountain Spring']
+  ['spring', 'Cedar Mountain Spring'],
+  ['hill', 'Flag Hill'],
+  ['window', 'Curtain Window'],
+  ['pumpkin', 'Pumpkin Patch']
 ];
 
 /** The example a page shows until someone picks a splat. Merge starts empty. */
-const FIRST: Partial<Record<RouteId, ExampleId>> = { sky: 'dam', collision: 'sr22', water: 'dam', cloth: 'sr22', squish: 'bear', camera: 'sr22' };
+const FIRST: Partial<Record<RouteId, ExampleId>> = { sky: 'dam', collision: 'sr22', water: 'dam', cloth: 'hill', squish: 'bear', camera: 'sr22' };
 
 /** Every page loads through a dynamic import; nothing here is in the hub entry. */
 const LOADERS: Record<PageId, () => Promise<MountPage>> = {

@@ -10,10 +10,8 @@ import type {
   ClothInteractionTool,
   ClothMaterialId,
   ClothMeshData,
-  ClothScenePresetId,
   ClothSimulationParams,
   ClothSplatCloud,
-  ClothStageObstacle,
   ClothVec3
 } from './types';
 import { CLOTH_SCENE_PRESETS } from './presets';
@@ -22,25 +20,53 @@ import { generateProceduralClothSplats } from './proceduralCloth';
 import { ClothSplatBinder } from './ClothSplatBinder';
 import { ClothSplatRenderer } from './ClothSplatRenderer';
 import { ClothSimulation } from './ClothSimulation';
+import { openSky, type BackdropScene } from '../../splat/backdrop';
+import { placeOf, type ClothPlace } from '../../splat/clothPlaces';
+import { loadSplat } from '../../splat/openSplat';
+import { thinScene } from '../../splat/thin';
+import { WebGPUSplatMesh } from '../../splat/WebGPUSplatMesh';
 
 const KEY_LIGHT_DIR: ClothVec3 = [0.5145, 0.7483, 0.4209];
 const FILL_LIGHT_DIR: ClothVec3 = [-0.6396, 0.3198, -0.7];
 
-export const HANGINGS = ['flag', 'curtain', 'drape'] as const satisfies readonly ClothScenePresetId[];
 export const WEAVES = ['silk', 'cotton', 'denim', 'canvas'] as const satisfies readonly ClothMaterialId[];
 export const HANDS = ['grab', 'tear'] as const satisfies readonly ClothInteractionTool[];
 /** Fastest wind, in meters a second. */
 const STORM = 14;
 
-/** A cloth of its own that hangs in a dark studio, to pull at and tear. */
+/** Draws no more of the place than this on a phone. */
+const PHONE_SPLATS = 110_000;
+
+/** Draws nothing itself, but hides the cloth behind it. A splat alone can't: it has no depth. */
+function hidingShapes({ solid }: ClothPlace): THREE.Group {
+  const group = new THREE.Group();
+  const nothing = new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true });
+  for (const [at, half, shape] of solid) {
+    const mesh = new THREE.Mesh(shape === 'ball' ? new THREE.SphereGeometry(1, 40, 28) : new THREE.CylinderGeometry(1, 1, 2, 32), nothing);
+    mesh.position.set(...at);
+    mesh.scale.set(...half);
+    // After the splat of the place, before the cloth.
+    mesh.renderOrder = 7;
+    group.add(mesh);
+  }
+  return group;
+}
+
+/** The cloth that hangs in the open splat, to pull at and tear. */
 export async function createHangMode(host: PlayModeHost): Promise<PlayModeController> {
-  const { runtime } = host;
+  const { runtime, splat } = host;
+  const place = placeOf(splat);
+  if (!place) throw new Error(`No cloth hangs in ${splat.name}.`);
+  const cfg = CLOTH_SCENE_PRESETS[place.cloth];
   const { scene, camera, orbit, renderer, device, canvas, weightsAsset } = runtime;
+  const mobile = runtime.gpuProfile === 'mobile';
   if (!device) {
     throw new Error('Hanging cloth needs WebGPU, which this browser does not have.');
   }
 
-  host.say('Weaving…');
+  host.say(`Loading ${splat.name}…`);
+  const cloud = await loadSplat(splat);
+  if (host.isCancelled()) return createCancelledController('hang');
   const sim = new ClothSimulation(device, weightsAsset, runtime.gpuProfile);
   await sim.init();
   if (host.isCancelled()) {
@@ -53,74 +79,6 @@ export async function createHangMode(host: PlayModeHost): Promise<PlayModeContro
   let wireMesh: THREE.Mesh | null = null;
   let wireBinding: ThreeBinding | null = null;
 
-  // Studio stage group (floor, grid, preset fixtures, obstacle orb, grab/tear gizmo)
-  const studioGroup = new THREE.Group();
-  studioGroup.name = 'PlayClothStudio';
-
-  const floorGeo = new THREE.CircleGeometry(4.2, 64);
-  floorGeo.rotateX(-Math.PI / 2);
-  const floorMat = new THREE.MeshStandardMaterial({
-    color: 0x0e1422,
-    roughness: 0.88,
-    metalness: 0.08
-  });
-  const floorMesh = new THREE.Mesh(floorGeo, floorMat);
-  floorMesh.position.y = -0.001;
-  studioGroup.add(floorMesh);
-
-  const gridHelper = new THREE.GridHelper(6.0, 24, 0x26364f, 0x151e30);
-  gridHelper.position.y = 0.0005;
-  studioGroup.add(gridHelper);
-
-  // Flagpole fixture
-  const poleGroup = new THREE.Group();
-  const metalMat = new THREE.MeshStandardMaterial({
-    color: 0x94a3b8,
-    roughness: 0.32,
-    metalness: 0.78
-  });
-  const brassMat = new THREE.MeshStandardMaterial({
-    color: 0xd4a64a,
-    roughness: 0.28,
-    metalness: 0.82
-  });
-  const poleShaftGeo = new THREE.CylinderGeometry(0.018, 0.022, 2.02, 20);
-  const poleShaft = new THREE.Mesh(poleShaftGeo, metalMat);
-  poleShaft.position.set(-0.785, 1.01, 0);
-  const poleBaseGeo = new THREE.CylinderGeometry(0.11, 0.13, 0.04, 24);
-  const poleBase = new THREE.Mesh(poleBaseGeo, metalMat);
-  poleBase.position.set(-0.785, 0.02, 0);
-  const poleFinialGeo = new THREE.SphereGeometry(0.036, 18, 14);
-  const poleFinial = new THREE.Mesh(poleFinialGeo, brassMat);
-  poleFinial.position.set(-0.785, 2.04, 0);
-  poleGroup.add(poleShaft, poleBase, poleFinial);
-  studioGroup.add(poleGroup);
-
-  // Curtain rail fixture
-  const railGroup = new THREE.Group();
-  const railBarGeo = new THREE.CylinderGeometry(0.014, 0.014, 1.92, 16);
-  railBarGeo.rotateZ(Math.PI / 2);
-  const railBar = new THREE.Mesh(railBarGeo, brassMat);
-  railBar.position.set(0, 1.665, 0);
-  const railPostGeo = new THREE.CylinderGeometry(0.016, 0.02, 1.68, 16);
-  const railLeft = new THREE.Mesh(railPostGeo, metalMat);
-  railLeft.position.set(-0.92, 0.84, 0);
-  const railRight = new THREE.Mesh(railPostGeo, metalMat);
-  railRight.position.set(0.92, 0.84, 0);
-  railGroup.add(railBar, railLeft, railRight);
-  studioGroup.add(railGroup);
-
-  // Obstacle orb collider mesh
-  const orbGeo = new THREE.SphereGeometry(1, 28, 20);
-  const orbMat = new THREE.MeshStandardMaterial({
-    color: 0x334155,
-    roughness: 0.35,
-    metalness: 0.35
-  });
-  const orbMesh = new THREE.Mesh(orbGeo, orbMat);
-  orbMesh.visible = false;
-  studioGroup.add(orbMesh);
-
   // Grab / tear gizmo line
   const gizmoPositions = new Float32Array(6);
   const gizmoGeo = new THREE.BufferGeometry();
@@ -129,33 +87,24 @@ export async function createHangMode(host: PlayModeHost): Promise<PlayModeContro
   const gizmoLine = new THREE.Line(gizmoGeo, gizmoMat);
   gizmoLine.visible = false;
   gizmoLine.renderOrder = 40;
-  studioGroup.add(gizmoLine);
+  scene.add(gizmoLine);
 
-  scene.add(studioGroup);
-
-  let currentPresetId: ClothScenePresetId = 'flag';
   let currentTool: ClothInteractionTool = 'grab';
-  let activeMesh: ClothMeshData = CLOTH_SCENE_PRESETS.flag.buildMesh();
+  let activeMesh: ClothMeshData = cfg.buildMesh();
   let activeSplatCount = 0;
   let paused = false;
   let tearCount = 0;
   let disposed = false;
 
-  let obstacle: ClothStageObstacle = {
-    enabled: CLOTH_SCENE_PRESETS.flag.defaultObstacle.enabled,
-    center: [...CLOTH_SCENE_PRESETS.flag.defaultObstacle.center] as ClothVec3,
-    radius: CLOTH_SCENE_PRESETS.flag.defaultObstacle.radius
-  };
-
   const params: ClothSimulationParams = {
-    windSpeed: CLOTH_SCENE_PRESETS.flag.defaultWindSpeed,
-    windAngleDeg: CLOTH_SCENE_PRESETS.flag.defaultWindAngleDeg,
+    windSpeed: cfg.defaultWindSpeed,
+    windAngleDeg: cfg.defaultWindAngleDeg,
     gustsEnabled: true,
     relightStrength: 0.85,
     splatScale: 1.0,
     showWireframe: false,
-    obstacleEnabled: obstacle.enabled,
-    material: CLOTH_SCENE_PRESETS.flag.defaultMaterial
+    obstacleEnabled: cfg.defaultObstacle.enabled,
+    material: cfg.defaultMaterial
   };
 
   const setGizmoSegment = (a: ClothVec3 | null, b: ClothVec3 | null, isTear = false) => {
@@ -211,14 +160,6 @@ export async function createHangMode(host: PlayModeHost): Promise<PlayModeContro
     });
   };
 
-  const syncFixtures = () => {
-    poleGroup.visible = currentPresetId === 'flag';
-    railGroup.visible = currentPresetId === 'curtain';
-    orbMesh.visible = obstacle.enabled;
-    orbMesh.position.set(obstacle.center[0], obstacle.center[1], obstacle.center[2]);
-    orbMesh.scale.setScalar(obstacle.radius);
-  };
-
   const showHand = () => canvas.classList.toggle('picking', currentTool === 'tear');
 
   const bindAndUploadCloud = (cloud: ClothSplatCloud, mesh: ClothMeshData) => {
@@ -244,36 +185,32 @@ export async function createHangMode(host: PlayModeHost): Promise<PlayModeContro
     rebuildWireframe();
   };
 
-  const loadPreset = (presetId: ClothScenePresetId) => {
-    currentPresetId = presetId;
-    const cfg = CLOTH_SCENE_PRESETS[presetId];
+  const before = scene.background;
+  scene.background = null;
+  (scene as BackdropScene).backgroundNode = openSky();
+  const splats = new WebGPUSplatMesh(thinScene(cloud, mobile ? PHONE_SPLATS : Infinity), { depthBias: 0, renderOrder: 5, maxRadiusPx: mobile ? 180 : 420 });
+  const hides = hidingShapes(place);
+  scene.add(splats.mesh, hides);
+  runtime.configureCamera(host.look?.eye ?? cfg.cameraPos, host.look?.target ?? cfg.cameraTarget, {
+    fov: 44,
+    near: 0.05,
+    far: 40,
+    minDistance: 0.55,
+    maxDistance: 5,
+    maxPolarAngle: Math.PI * 0.495,
+    maxAzimuthAngle: place.around,
+    dampingFactor: 0.08
+  });
+
+  /** A new cloth, the way it hung at first. */
+  const hangUp = (): void => {
     activeMesh = cfg.buildMesh();
     tearCount = 0;
-
     params.material = cfg.defaultMaterial;
     params.windSpeed = cfg.defaultWindSpeed;
-    params.windAngleDeg = cfg.defaultWindAngleDeg;
-    obstacle = {
-      enabled: cfg.defaultObstacle.enabled,
-      center: [...cfg.defaultObstacle.center] as ClothVec3,
-      radius: cfg.defaultObstacle.radius
-    };
-    params.obstacleEnabled = obstacle.enabled;
-
-    runtime.configureCamera(cfg.cameraPos, cfg.cameraTarget, {
-      fov: 44,
-      near: 0.05,
-      far: 40,
-      minDistance: 0.55,
-      maxDistance: 8.0,
-      maxPolarAngle: Math.PI * 0.495,
-      dampingFactor: 0.08
-    });
-
-    sim.loadCloth(activeMesh, params.material, obstacle);
-    syncFixtures();
-
-    bindAndUploadCloud(generateProceduralClothSplats(activeMesh, presetId, { targetCount: cfg.targetSplats }), activeMesh);
+    sim.loadCloth(activeMesh, params.material, cfg.defaultObstacle);
+    const count = mobile ? Math.round(cfg.targetSplats / 3) : cfg.targetSplats;
+    bindAndUploadCloud(generateProceduralClothSplats(activeMesh, cfg.id, { targetCount: count }), activeMesh);
     paused = false;
     host.changed();
   };
@@ -401,12 +338,13 @@ export async function createHangMode(host: PlayModeHost): Promise<PlayModeContro
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointercancel', onPointerUp);
 
-  loadPreset('flag');
+  hangUp();
 
   return {
     modeId: 'hang',
     stepFrame(dt, viewportWidth, viewportHeight) {
       if (disposed) return;
+      splats.update(camera, viewportWidth, viewportHeight, false);
 
       const grabLine = sim.getGrabLine();
       if (grabLine) {
@@ -440,14 +378,13 @@ export async function createHangMode(host: PlayModeHost): Promise<PlayModeContro
       sim.schedulePickingSnapshot();
     },
     getState: () => ({
-      preset: currentPresetId,
+      cloth: cfg.id,
       tool: currentTool,
       material: params.material,
       wind: Math.min(1, params.windSpeed / STORM),
       pinned: sim.pinned,
       canPin: activeMesh.pinnedVertices.length > 0,
       paused,
-      orb: params.obstacleEnabled,
       wire: params.showWireframe,
       relight: params.relightStrength,
       size: params.splatScale,
@@ -459,11 +396,6 @@ export async function createHangMode(host: PlayModeHost): Promise<PlayModeContro
     }),
     async run(command, args) {
       switch (command) {
-        case 'hang': {
-          const preset = HANGINGS.find((h) => h === args.preset);
-          if (!preset) throw new Error('Unknown cloth');
-          return loadPreset(preset);
-        }
         case 'setMaterial': {
           const material = WEAVES.find((w) => w === args.material);
           if (!material) throw new Error('Unknown material');
@@ -494,12 +426,6 @@ export async function createHangMode(host: PlayModeHost): Promise<PlayModeContro
             params.showWireframe = args.wire === true;
             if (wireMesh) wireMesh.visible = params.showWireframe;
           }
-          if (args.orb !== undefined) {
-            params.obstacleEnabled = args.orb === true;
-            obstacle = { ...obstacle, enabled: params.obstacleEnabled };
-            sim.setObstacle(obstacle);
-            syncFixtures();
-          }
           break;
         case 'tear': {
           const [a, b] = [point3(args.a), point3(args.b)] as unknown as [ClothVec3, ClothVec3];
@@ -522,9 +448,8 @@ export async function createHangMode(host: PlayModeHost): Promise<PlayModeContro
       paused = next;
       host.changed();
     },
-    reset: () => loadPreset(currentPresetId),
-    // The open splat is not in this studio.
-    look: () => null,
+    reset: hangUp,
+    look: () => ({ eye: camera.position.toArray(), target: orbit.target.toArray() }),
     async readTelemetry() {
       const [bodies, diagnostics] = await Promise.all([sim.nedoWorld.readTelemetry(), sim.nedoWorld.readDiagnostics()]);
       return { bodies, diagnostics };
@@ -547,19 +472,12 @@ export async function createHangMode(host: PlayModeHost): Promise<PlayModeContro
         splatRenderer = null;
       }
 
-      scene.remove(studioGroup);
-      floorGeo.dispose();
-      floorMat.dispose();
-      gridHelper.dispose();
-      poleShaftGeo.dispose();
-      poleBaseGeo.dispose();
-      poleFinialGeo.dispose();
-      railBarGeo.dispose();
-      railPostGeo.dispose();
-      metalMat.dispose();
-      brassMat.dispose();
-      orbGeo.dispose();
-      orbMat.dispose();
+      scene.remove(splats.mesh, hides, gizmoLine);
+      splats.dispose();
+      for (const child of hides.children) (child as THREE.Mesh).geometry.dispose();
+      ((hides.children[0] as THREE.Mesh).material as THREE.Material).dispose();
+      (scene as BackdropScene).backgroundNode = null;
+      scene.background = before;
       gizmoGeo.dispose();
       gizmoMat.dispose();
 

@@ -18,7 +18,7 @@ const SQUISH: PlayPage = {
       slider('size', 'Splat Size', 0.5, 1.8, 0.05)
     ),
   modes: { squish: (host) => import('./modes/tet/tetMode').then((m) => m.createSquishMode(host)) },
-  first: 'squish',
+  first: () => 'squish',
   commands: {
     setShape: { about: 'Squishes the open splat or a drawn shape', schema: oneOf('shape', SHAPES) },
     setObjectOnly: {
