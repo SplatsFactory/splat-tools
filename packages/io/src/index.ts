@@ -18,3 +18,4 @@ export * from './solids';
 export * from './writeSplat';
 export * from './pick';
 export * from './spots';
+export { fillHoles, neighbors } from './grid';

@@ -10,3 +10,15 @@
 .wt-list:empty {
   display: none;
 }
+.wt-scale {
+  height: 12px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, #19f1ff, #1991ff 25%, #194aff 50%, #1921ff);
+}
+.wt-speed {
+  border-left: 1px solid var(--b);
+  padding-left: 6px;
+}
+.wt-speed button {
+  padding-inline: 7px;
+}
