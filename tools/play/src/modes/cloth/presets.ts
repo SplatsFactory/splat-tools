@@ -25,6 +25,9 @@ export function getClothMaterial(id: ClothMaterialId): ClothMaterial {
   const base = ClothPresets[id];
   return {
     ...base,
+    // Woven cloth hardly stretches. With the solver's own values a flag pulls out like rubber in a gust.
+    triKe: 100,
+    triKa: 100,
     strainDamping: id === 'silk' ? 0.0008 : id === 'cotton' ? 0.0014 : 0.0022
   };
 }
