@@ -26,6 +26,7 @@ import {
   type ToolHost
 } from '@splat-tools/ui';
 import type { SplatWater } from '../../play/src/modes/water/openWater';
+import { pressedQuality, QUALITY_PANEL, qualityCommand, showQuality } from '../../play/src/modes/water/qualityChoice';
 import { SplatView } from '../../play/src/splat/SplatView';
 import { documentOf, hasWater, homeLook, showOpen, type Shown } from '../../play/src/splat/work';
 import {
@@ -84,7 +85,8 @@ const PANEL =
     'Camera',
     `<div data-way="draw">${row('Focus Target', 'Look Ahead')}</div>`,
     `<div class="ui-lines">${slider('height', 'Height', 0, 1, 'any')}${slider('duration', 'Duration', ...SECONDS, 1)}${slider('fov', 'FOV', ...FOV, 1)}</div>`
-  );
+  ) +
+  `<div data-water hidden>${QUALITY_PANEL}</div>`;
 const BAR =
   button('Pause') +
   button('Reset') +
@@ -290,6 +292,9 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
     frame.slide('duration', path.duration, `${Number(path.duration.toFixed(1))} s`, [Math.min(SECONDS[0], path.duration), Math.max(SECONDS[1], path.duration)]);
     frame.slide('fov', fovOf(path, 0), `${Math.round(fovOf(path, 0))}°`);
     frame.show('.ui-bar', rideable());
+    const wet = water && !filling ? water : null;
+    frame.show('[data-water]', wet !== null);
+    if (wet) showQuality(frame, wet.quality);
     frame.choose(['Ride', 'Overview'], stand === 'free' ? null : stand === 'ride' ? 'Ride' : 'Overview');
     frame.rename('Pause', playing && stand !== 'free' ? 'Pause' : 'Play');
     frame.say(status(views.length));
@@ -705,7 +710,7 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
           flying: flight && { seconds: flight.seconds },
           clear: clearance?.ok ?? null,
           closest: clearance?.minClearanceFound ?? null,
-          water: water && !filling ? { depth: water.depth, sun: water.sun } : null
+          water: water && !filling ? { depth: water.depth, sun: water.sun, quality: water.quality } : null
         })
       },
       setWay: {
@@ -717,6 +722,12 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
           setWay(next);
         }
       },
+      setQuality: qualityCommand((quality) => {
+        if (!water || filling) throw new Error('No water runs here');
+        water.quality = quality;
+        view.wake();
+        refresh();
+      }),
       startFlying: { about: 'Starts a flight from what the camera sees now. What is flown becomes the path', run: () => (need(), takeOff()) },
       stopFlying: { about: 'Ends the flight and plays it back', run: () => land() },
       steer: {
@@ -897,6 +908,8 @@ export function mountCamera(root: HTMLElement, host: ToolHost): Page {
     if (name === 'Flight') return run(flight ? 'stopFlying' : 'startFlying');
     if (name === 'Loop') return run('setLoop', { loop: !kept.placed.current.loop });
     if (name === 'Pause') return run('setPaused', { paused: playing && stand !== 'free' });
+    const quality = pressedQuality(name);
+    if (quality) return run('setQuality', { quality });
     if (name === 'Ride' || name === 'Overview') return run('setView', { view: name.toLowerCase() });
     const command = {
       Reset: 'reset',

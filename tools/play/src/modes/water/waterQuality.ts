@@ -4,7 +4,7 @@
  * Pure TypeScript (no DOM or Three.js dependencies) so every threshold and anti-oscillation rule
  * is unit-tested deterministically. Strong desktop devices stay at level 0 with full resolution,
  * full splat counts, and full simulation grids; phones and slow/throttled devices step down
- * smoothly without user settings or flip-flopping.
+ * smoothly without flip-flopping. People can also choose Full or Light themselves.
  */
 
 import type { PackedSplatCap } from '../../splat/packed';
@@ -122,6 +122,15 @@ export const WATER_QUALITY_LEVELS: readonly WaterQualityProfile[] = [
     mirrorSplatShare: 0.3
   }
 ];
+
+/** What people can choose. Auto is the governor below, Full never gets lighter, Light always is. */
+export const QUALITIES = ['auto', 'full', 'light'] as const;
+export type Quality = (typeof QUALITIES)[number];
+const LIGHT_LEVEL = 3;
+
+/** The level to draw at. Light is never heavier than what the device needs anyway. */
+export const levelFor = (quality: Quality, governed: number): number =>
+  quality === 'full' ? 0 : quality === 'light' ? Math.max(LIGHT_LEVEL, governed) : governed;
 
 export const FULL_WATER_BUDGET: WaterStartupBudget = {
   initialLevel: 0,

@@ -41,6 +41,7 @@ import {
   type ToolHost
 } from '@splat-tools/ui';
 import { openWater, underItsSky, waterBudgetFor, type OpenWater } from '../../play/src/modes/water/openWater';
+import { pressedQuality, QUALITY_PANEL, qualityCommand, showQuality } from '../../play/src/modes/water/qualityChoice';
 import { customWaterSetup } from '../../play/src/modes/water/waterScenes';
 import { isTurned } from '../../play/src/splat/openSplat';
 import type { PackedSplatCap } from '../../play/src/splat/packed';
@@ -65,6 +66,7 @@ const PANEL =
   `<div data-for="run">` +
   section('Water', slider('level', 'Level', 0, 1, 'any'), slider('sun', 'Sun', ...SUN, 1), row('Edit Water')) +
   section('Throw In', row(...Object.keys(BALLS)), row('Stir')) +
+  QUALITY_PANEL +
   `</div><div data-for="edit" hidden>` +
   section('Edit Water', button('Run Water', 'Run Water', 'class="primary"'), '<div class="wt-list" data-bodies></div>', row('Add Water')) +
   `<div data-body>` +
@@ -233,6 +235,7 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
     if (running) {
       frame.slide('level', running.depth, levelText(running), running.depths);
       frame.slide('sun', running.sun, `${Math.round(running.sun)}°`);
+      showQuality(frame, running.quality);
     }
     status();
   }
@@ -424,6 +427,7 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
           depth: running?.depth ?? null,
           depths: running?.depths ?? null,
           sun: running?.sun ?? null,
+          quality: running?.quality ?? null,
           balls: running?.balls ?? 0,
           status: running?.status() ?? '',
           selected: body()?.id ?? null,
@@ -462,6 +466,10 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
         schema: { type: 'object', properties: { x: { type: 'number' }, z: { type: 'number' } } },
         run: (a) => needRunning().splash(a.x as number | undefined, a.z as number | undefined)
       },
+      setQuality: qualityCommand((quality) => {
+        needRunning().quality = quality;
+        refresh();
+      }),
       reset: {
         about: 'Starts the running water over, without balls',
         run: () => {
@@ -650,6 +658,8 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
 
   function press(name: string): void {
     if (name in BALLS) return run('throwIn', { ball: BALLS[name as keyof typeof BALLS] });
+    const quality = pressedQuality(name);
+    if (quality) return run('setQuality', { quality });
     if (name.startsWith('water:')) return run('selectWater', { id: name.slice(6) });
     if ((MARKS as readonly string[]).includes(name)) {
       note = '';

@@ -4,6 +4,7 @@ import {
   FULL_WATER_BUDGET,
   WATER_QUALITY_LEVELS,
   WaterQualityGovernor,
+  levelFor,
   pickStepCount,
   selectWaterBudget
 } from './waterQuality';
@@ -205,5 +206,13 @@ describe('WaterQualityGovernor', () => {
     // Sustained 80 ms caps cleanly at the bottom rung
     ({ t, changes } = runFor(gov, t, 30_000, 80));
     expect(gov.currentLevel).toBe(WATER_QUALITY_LEVELS.length - 1);
+  });
+});
+
+describe('levelFor', () => {
+  it('follows the governor on Auto, stays sharp on Full, and is never heavier than Auto on Light', () => {
+    expect([0, 2, 4].map((level) => levelFor('auto', level))).toEqual([0, 2, 4]);
+    expect([0, 2, 4].map((level) => levelFor('full', level))).toEqual([0, 0, 0]);
+    expect([0, 2, 4].map((level) => levelFor('light', level))).toEqual([3, 3, 4]);
   });
 });

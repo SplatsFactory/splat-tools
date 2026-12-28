@@ -27,7 +27,7 @@ import { heartOf, homeLook, showOpen, type Shown } from '../../play/src/splat/wo
 import { markSplats, withoutSplats } from './dropped';
 
 const STYLES: Readonly<Record<string, FixSkyStyle>> = { 'Clear Blue': 'clear-blue', 'Match Horizon': 'horizon-match', Overcast: 'soft-overcast' };
-/** Blue at first: many horizons are trees, and a sky to match those is green. */
+/** Blue at first: behind many trees there is little sky left to match. */
 const USUAL: FixSkyConfigV1 = { ...DEFAULT_FIX_SKY_CONFIG_V1, style: 'clear-blue' };
 const SPOTS = { 'Look Out': 'horizon', 'Look Up': 'sky', Overview: 'overview' } as const;
 type Spot = (typeof SPOTS)[keyof typeof SPOTS];
