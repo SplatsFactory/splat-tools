@@ -28,6 +28,23 @@ export interface ClothPickHit {
   distance: number;
 }
 
+/** How hard air drags cloth along, in N per m² for every m/s that the two differ. */
+const AIR_DRAG = 2;
+
+/** How much cloth hangs on each point, in m²: a third of every triangle it is a corner of. */
+export function vertexAreas(positions: Float32Array, triangles: Uint32Array): Float32Array {
+  const areas = new Float32Array(positions.length / 3);
+  for (let t = 0; t < triangles.length; t += 3) {
+    const corners = [triangles[t], triangles[t + 1], triangles[t + 2]];
+    const [a, b, c] = corners.map((v) => v * 3);
+    const [ux, uy, uz] = [0, 1, 2].map((k) => positions[b + k] - positions[a + k]);
+    const [vx, vy, vz] = [0, 1, 2].map((k) => positions[c + k] - positions[a + k]);
+    const area = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
+    for (const v of corners) areas[v] += area / 3;
+  }
+  return areas;
+}
+
 export class ClothSimulation {
   private readonly device: GPUDevice;
   private readonly weightsAsset: ResolvedWeightsAsset;
@@ -51,6 +68,7 @@ export class ClothSimulation {
   private cpuPositions = new Float32Array(0);
   private cpuNormals = new Float32Array(0);
   private windForces = new Float32Array(0);
+  private areas = new Float32Array(0);
 
   private accumulator = 0;
   private readonly fixedDt = 1 / 240;
@@ -192,6 +210,7 @@ export class ClothSimulation {
     this.cpuPositions = new Float32Array(initialPositions);
     this.cpuNormals = new Float32Array(initialPositions.length);
     this.windForces = new Float32Array(initialPositions.length);
+    this.areas = new Float32Array(vertexAreas(this.restPositions, this.triangles));
     this.readbackStream = this.cloth.createReadbackStream({ includeNormals: true, ringSize: 3 });
 
     this.world.step(1);
@@ -262,11 +281,21 @@ export class ClothSimulation {
     this.loadCloth(this.mesh, this.currentMaterial, this.obstacle);
   }
 
+  /**
+   * The air drags every point of the cloth toward its own speed, so nothing goes faster than the wind. Without that,
+   * a gust whips the free end through itself, and it stays knotted because cloth can't pass through cloth again.
+   */
   private applyWindField(params: ClothSimulationParams, simTime: number, frameDt: number): void {
     if (!this.cloth) return;
 
     this.gustBurstBoost = Math.max(0, this.gustBurstBoost - frameDt * 4.5);
     const baseSpeed = params.windSpeed + this.gustBurstBoost;
+
+    // The solver slows the cloth down, as still air would. The forces below add what the moving air pulls.
+    const { density, dampingRate: stillAir } = getClothMaterial(this.currentMaterial);
+    const drag = AIR_DRAG * Math.min(1, baseSpeed / 4);
+    const dampingRate = Math.max(stillAir ?? 0, drag / density);
+    if (this.cloth.material.dampingRate !== dampingRate) this.cloth.setMaterial({ dampingRate });
 
     if (baseSpeed < 0.02) {
       this.cloth.clearForces();
@@ -276,51 +305,34 @@ export class ClothSimulation {
     const rad = (params.windAngleDeg * Math.PI) / 180;
     const wx = Math.cos(rad);
     const wz = Math.sin(rad);
-    const lx = -wz;
-    const lz = wx;
 
-    const vCount = this.cloth.vertexCount;
     const pos = this.cpuPositions;
     const norm = this.cpuNormals;
     const out = this.windForces;
 
-    const aeroCoeff = (1.5 / Math.max(100, vCount)) * 0.62;
     const gustAmp = params.gustsEnabled ? 0.34 : 0.06;
     const globalGust =
       1.0 + gustAmp * (0.65 * Math.sin(simTime * 2.1) + 0.35 * Math.sin(simTime * 5.3 + 1.2));
 
-    for (let v = 0; v < vCount; v++) {
+    for (let v = 0; v < this.cloth.vertexCount; v++) {
       const o = v * 3;
-      const px = pos[o];
       const py = pos[o + 1];
-      const pz = pos[o + 2];
 
-      const along = px * wx + pz * wz;
+      // Two waves that travel along the cloth.
+      const along = pos[o] * wx + pos[o + 2] * wz;
       const phase1 = along * 4.8 - simTime * (4.2 + baseSpeed * 0.55) + py * 1.4;
       const phase2 = along * 9.5 - simTime * (7.8 + baseSpeed * 0.85) - py * 2.3;
+      const side = 0.5 * Math.sin(phase1) + 0.35 * Math.cos(phase2);
 
-      const localSpeed = baseSpeed * globalGust * (1.0 + 0.22 * Math.sin(phase1));
-      const dynamicP = aeroCoeff * localSpeed * Math.abs(localSpeed);
+      // A side that faces the wind catches more of it.
+      const nLen = Math.hypot(norm[o], norm[o + 1], norm[o + 2]);
+      const facing = nLen > 0.2 ? (0.5 * (norm[o] * wx + norm[o + 2] * wz)) / (nLen * nLen) : 0;
 
-      let nx = norm[o];
-      let ny = norm[o + 1];
-      let nz = norm[o + 2];
-      const nLen = Math.hypot(nx, ny, nz);
-      if (nLen > 0.2) {
-        nx /= nLen; ny /= nLen; nz /= nLen;
-      } else {
-        nx = 0; ny = 0; nz = 1;
-      }
-
-      const ndw = nx * wx + nz * wz;
-      const normalPush = ndw * dynamicP * 1.15;
-      const skinPull = dynamicP * 0.36;
-      const vortexLateral = dynamicP * (0.28 * Math.sin(phase1) + 0.16 * Math.cos(phase2));
-      const liftY = dynamicP * (0.06 * Math.sin(phase2 * 0.7));
-
-      out[o] = wx * skinPull + nx * normalPush + lx * vortexLateral;
-      out[o + 1] = liftY + ny * normalPush;
-      out[o + 2] = wz * skinPull + nz * normalPush + lz * vortexLateral;
+      const speed = baseSpeed * globalGust * (1.0 + 0.22 * Math.sin(phase1));
+      const pull = drag * this.areas[v] * speed;
+      out[o] = pull * (wx + norm[o] * facing - wz * side);
+      out[o + 1] = pull * (norm[o + 1] * facing + 0.06 * Math.sin(phase2 * 0.7));
+      out[o + 2] = pull * (wz + norm[o + 2] * facing + wx * side);
     }
 
     this.cloth.setExternalForces(out);
