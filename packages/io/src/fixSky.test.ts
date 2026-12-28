@@ -478,12 +478,19 @@ describe('@splat-tools/io — Fix Sky schemas, byte-exact retention, pruning saf
       });
     const sky = async (points: SyntheticSplatPoint[]) =>
       (await analyzeFixSky(byteSourceFromUint8Array(buildBinaryPly(points, 0)), { style: 'horizon-match', pruneSkyFloaters: false, upVector: [0, -1, 0] })).analysis;
-    const trees = around([0.4, 0.58, 0.3], 360, -1);
-    const hills = around([0.62, 0.72, 0.84], 90, -1.5);
+    const trees = [...around([0.4, 0.58, 0.3], 360, -1), ...around([1, 1, 0.8], 360, -2)];
+    const hills = around([0.62, 0.72, 0.84], 360, -1.5);
     const forest = await sky(trees);
     expect(forest.usedFallbackHorizonColor).toBe(true);
-    const [r, g, b] = (await sky([...trees, ...hills])).meanHorizonRgb;
-    expect([r, g, b].map((v) => Number(v.toFixed(2)))).toEqual([0.62, 0.72, 0.84]);
+    const seen = async (points: SyntheticSplatPoint[]) => (await sky([...trees, ...points])).meanHorizonRgb.map((v) => Number(v.toFixed(2)));
+    expect(await seen(hills)).toEqual([0.62, 0.72, 0.84]);
+    expect(await seen(around([0.98, 0.66, 0.42], 360, -1.5))).toEqual([0.98, 0.66, 0.42]);
+    // Poppies in front of the trees hardly change the usual pale sky, and never color one direction alone.
+    const poppies = around([0.8, 0.38, 0.34], 36, -1.2);
+    expect(await seen(poppies)).toEqual([0.74, 0.73, 0.79]);
+    const oneSide = around([0.8, 0.38, 0.34], 360, -1.2).slice(0, 2);
+    const otherSide = around([0.62, 0.72, 0.84], 720, -1.5).slice(360);
+    expect(await seen([...otherSide, ...oneSide])).toEqual([0.62, 0.72, 0.84]);
   });
 
   it('[P0] fails loudly when passing a stale 170-vertex SH0 analysis context to a 340-vertex SH3 file or mismatched config', async () => {
