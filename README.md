@@ -35,4 +35,7 @@ npm run dev
 ## Privacy & Analytics
 
 - Splat files stay in browser memory and are never uploaded. Save what you want to keep before you close the page.
-- Aggregate page-view analytics on `tools.monroes.space` use edge-injected Cloudflare Web Analytics under a minimally scoped CSP; no file names, file contents, URL secrets, or personal data are collected. `/view` counts nothing, because the gallery that shows it has counted the visit.
+- `tools.monroes.space` uses Cloudflare Web Analytics (page views, added at the edge) and PostHog. PostHog records which tool was opened. Its default settings also send page views and exits, clicks with the text of the button, and script errors.
+- Each PostHog event carries the page address, browser details and a random visitor ID kept in a cookie and local storage. PostHog also stores the IP address and the rough location it points to.
+- File names and file contents are never sent, and the screen is not recorded.
+- `/view` counts nothing, because the gallery that shows it has counted the visit.
