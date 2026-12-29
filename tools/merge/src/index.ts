@@ -30,14 +30,14 @@ type View = (typeof VIEWS)[keyof typeof VIEWS];
 const GRADES = { good: 'Fits well', off: 'Fits roughly', bad: 'Doesn’t match' };
 
 const side = (which: Side, open: string) =>
-  `<div class="ui-view merge-side" data-side="${which}"><div class="spot-marks"></div><span class="ui-chip glass ph-no-capture"></span>` +
+  `<div class="ui-view merge-side" data-side="${which}"><div class="spot-marks"></div><span class="ui-chip glass"></span>` +
   `<div class="merge-open"><div>${button(open)}<small>or drop a file here</small></div></div></div>`;
 
 const PANEL =
   section(
     'Second Splat',
     `<div data-show="none">${button('Open Second Splat')}</div>`,
-    `<div class="ui-row between" data-show="second"><span class="merge-name ph-no-capture"></span>${button('Replace')}</div>`
+    `<div class="ui-row between" data-show="second"><span class="merge-name"></span>${button('Replace')}</div>`
   ) +
   `<div data-show="second">` +
   section('View', row(...Object.keys(VIEWS)), `<div data-show="together">${slider('strength', 'Second Splat', 0, 1, 0.01)}${button('Tint')}</div>`) +

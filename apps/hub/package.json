@@ -13,7 +13,6 @@
     "@splat-tools/flight": "*",
     "@splat-tools/io": "*",
     "@splat-tools/merge": "*",
-    "@splat-tools/play": "*",
-    "posthog-js": "^1.458.9"
+    "@splat-tools/play": "*"
   }
 }

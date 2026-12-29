@@ -17,8 +17,8 @@
 
 ### Privacy & Analytics Baseline
 - **Local-only file processing.** Splat files stay in browser memory / `File` handles / OPFS; never uploaded to a server.
-- **Site analytics.** `tools.monroes.space` uses Cloudflare Web Analytics (edge-injected) and PostHog, which sets a cookie. The [README](../README.md#privacy--analytics) lists what is sent. Never file names or file contents.
-- **Minimally scoped CSP** (`script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com`; `connect-src 'self' blob: https://cloudflareinsights.com https://us.i.posthog.com https://us-assets.i.posthog.com`; `img-src 'self' blob: data:`) permits only same-origin assets, the Cloudflare Web Analytics beacon and PostHog. No site can frame a page, except `/view` ([A View for the Gallery](#a-view-for-the-gallery)).
+- **Site analytics.** `tools.monroes.space` uses Cloudflare Web Analytics (edge-injected) and counts opened tools in PostHog, without a cookie. The [README](../README.md#privacy--analytics) lists what is sent. Never file names or file contents.
+- **Minimally scoped CSP** (`script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com`; `connect-src 'self' blob: https://cloudflareinsights.com https://us.i.posthog.com`; `img-src 'self' blob: data:`) permits only same-origin assets, the Cloudflare Web Analytics beacon and PostHog. No site can frame a page, except `/view` ([A View for the Gallery](#a-view-for-the-gallery)).
 
 ---
 
@@ -274,7 +274,7 @@ Using the same zero-maintenance static-assets model already proven in `splat-fli
   - Don't use `stale-while-revalidate` for scripts. Chrome never asks again for a script that was a 404, and Safari waits for the check (measured 2026-12-27).
   - `/index.html`: `Cache-Control: public, max-age=0, must-revalidate`
 - **Security & WASM Threading Headers (`apps/hub/public/_headers`):**
-  - `Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob: https://cloudflareinsights.com https://us.i.posthog.com https://us-assets.i.posthog.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`
+  - `Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob: https://cloudflareinsights.com https://us.i.posthog.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`
   - `/view` has a policy of its own: no analytics hosts, `connect-src` with `https://assets.monroes.space/splat-assets/`, and `frame-ancestors https://monroes.space https://www.monroes.space`, because the gallery answers at both. `_headers` goes by path alone, which is why the view is not a form of `/water?…`. Two rules for one address add up, so this one first takes the general policy off (`! Content-Security-Policy`).
   - `Cross-Origin-Opener-Policy: same-origin`
   - `Cross-Origin-Embedder-Policy: require-corp` *(enables `SharedArrayBuffer` for future multi-threaded WASM `.sog`/`.spz` codecs)*
