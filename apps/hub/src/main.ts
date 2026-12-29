@@ -3,6 +3,7 @@ import type { ExampleId, Look, MountPage, OpenSplat, Page, ToolHost } from '@spl
 import type { Hub } from './hub';
 import { pageAt, type PageId, type RouteId } from './addresses';
 import { load } from './again';
+import { countToolOpened } from './analytics';
 import './style.css';
 
 declare global {
@@ -107,10 +108,6 @@ let page: Page | null = null;
 let route: RouteId = 'home';
 let epoch = 0;
 
-const analytics = import('./analytics')
-  .then((m) => (m.initAnalytics(), m))
-  .catch(() => null);
-
 function register(toolId: string, registry: ToolCommandRegistry): () => void {
   const tools = (window.splatTools ??= {});
   tools[toolId] = registry;
@@ -122,8 +119,7 @@ function register(toolId: string, registry: ToolCommandRegistry): () => void {
 const root = document.getElementById('app')!;
 root.innerHTML =
   `<header class="hub-bar"><div class="hub-left"><a class="brand" href="/" data-route="home" aria-label="Splat Tools home"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="7.5" stroke="#38bdf8" stroke-width="1.6" stroke-opacity=".85"/><circle cx="12" cy="12" r="2.6" fill="#38bdf8"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-opacity=".7"/></svg><span>Splat Tools</span></a>` +
-  // A file's name is nobody else's business: `ph-no-capture` keeps analytics off it.
-  `<button type="button" class="bar-btn splat-btn ph-no-capture" aria-haspopup="dialog" aria-expanded="false"><span></span><i aria-hidden="true"></i></button><input id="splat-file" type="file" multiple hidden accept=".ply,.splat,.json"></div>` +
+  `<button type="button" class="bar-btn splat-btn" aria-haspopup="dialog" aria-expanded="false"><span></span><i aria-hidden="true"></i></button><input id="splat-file" type="file" multiple hidden accept=".ply,.splat,.json"></div>` +
   `<nav class="hub-nav" aria-label="Pages">${PAGES.map(([id, name]) => `<a href="/${id}" data-route="${id}">${name}</a>`).join('')}</nav>` +
   `<div class="hub-right"><button type="button" class="bar-btn rec-btn"><i aria-hidden="true"></i><span>Record</span></button><button type="button" class="bar-btn save-btn" aria-haspopup="menu" aria-expanded="false">Save</button></div></header>` +
   `<main class="hub-main"></main>`;
@@ -242,7 +238,7 @@ async function mount(next: RouteId, from = stand()): Promise<void> {
   showBar();
   if (next === 'home') return renderHome();
 
-  void analytics.then((m) => m?.trackToolMounted(next));
+  countToolOpened(next);
   stage.innerHTML = `<div class="loading-shell">Loading ${name}…</div>`;
   try {
     const start = await load(LOADERS[next]);

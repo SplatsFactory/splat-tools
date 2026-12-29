@@ -18,7 +18,7 @@ const WATER_FIRST = 'Remove the water before you turn the splat.';
 
 /** The menu under the splat's name: open another, or set this one straight. */
 export function mountSplatMenu(hub: Hub, opener: HTMLButtonElement, input: HTMLInputElement) {
-  const { element, toggle } = popover(opener, 'ui splat-menu glass ph-no-capture', 'Splat', 'left', paint);
+  const { element, toggle } = popover(opener, 'ui splat-menu glass', 'Splat', 'left', paint);
 
   function paint(): void {
     const { splat } = hub;

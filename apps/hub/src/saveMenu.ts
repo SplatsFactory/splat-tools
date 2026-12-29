@@ -36,7 +36,7 @@ const json = (splat: OpenSplat, what: string, data: unknown) =>
 
 /** The menu under Save: the splat, and what was made for it. */
 export function mountSaveMenu(hub: Hub, opener: HTMLButtonElement) {
-  const { element, toggle } = popover(opener, 'ui save-menu glass ph-no-capture', 'Save', 'right', paint);
+  const { element, toggle } = popover(opener, 'ui save-menu glass', 'Save', 'right', paint);
   let writing = '';
 
   function items(): SaveItem[] {
