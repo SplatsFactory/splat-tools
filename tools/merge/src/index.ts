@@ -42,7 +42,8 @@ const PANEL =
   `<div data-show="second">` +
   section('View', row(...Object.keys(VIEWS)), `<div data-show="together">${slider('strength', 'Second Splat', 0, 1, 0.01)}${button('Tint')}</div>`) +
   section('Matching Spots', '<div class="spots"></div>') +
-  `</div><div data-show="fit">${section('Fit', button('Fine-Tune'))}</div>`;
+  `</div><div data-show="fit">${section('Fit', button('Fine-Tune'))}</div>` +
+  `<div data-show="second">${section('Session', row('Save Session', 'Import Session'))}</div>`;
 
 /** Dropped together with the splat that is open now. */
 let waiting: File | null = null;
@@ -123,6 +124,8 @@ export function mountMerge(root: HTMLElement, host: ToolHost): Page {
     frame.enable('Open Second Splat', splat !== null);
     frame.enable('Undo', steps.canUndo);
     frame.enable('Redo', steps.canRedo);
+    frame.enable('Save Session', second !== null);
+    frame.enable('Import Session', second !== null);
     frame.press('Tint', tint);
     frame.slide('strength', strength, `${Math.round(strength * 100)}%`);
     frame.get('.merge-name').textContent = stem(names.source ?? '');
@@ -448,6 +451,27 @@ export function mountMerge(root: HTMLElement, host: ToolHost): Page {
     commands.run(name, args);
   }
 
+  const sessionFileName = (): string => {
+    const base = splat?.file ? stem(splat.file.name) : splat?.name ? stem(splat.name).toLowerCase().replace(/[^a-z0-9]+/g, '-') : 'splat';
+    return `${base}-alignment-session.json`;
+  };
+
+  const makeSessionFile = (data: unknown = exportSession(step(), splat?.file ?? null)): File => {
+    if (!step().second) throw new Error('Open a second splat first.');
+    return new File([JSON.stringify(data, null, 2)], sessionFileName(), { type: 'application/json' });
+  };
+
+  async function saveSession(): Promise<void> {
+    const data = await commands.call('export_session');
+    const file = makeSessionFile(data);
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = file.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
+
   const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.ply,.splat' });
   let opens: Side = 'source';
   input.addEventListener('change', () => {
@@ -458,10 +482,33 @@ export function mountMerge(root: HTMLElement, host: ToolHost): Page {
     else run('open_second', { file });
   });
 
+  const sessionInput = Object.assign(document.createElement('input'), { type: 'file', accept: '.json,application/json' });
+  sessionInput.addEventListener('change', async () => {
+    const file = sessionInput.files?.[0];
+    sessionInput.value = '';
+    if (!file) return;
+    try {
+      const parsed: unknown = JSON.parse(await file.text());
+      run('import_session', { session: parsed });
+    } catch (error) {
+      fail(error instanceof SyntaxError ? `Not a merge session: ${error.message}` : error);
+    }
+  });
+
   function press(name: string, { dataset: { id } }: HTMLButtonElement): void {
     if (name in VIEWS) return run('set_view_mode', { mode: VIEWS[name as keyof typeof VIEWS] });
     if (name === 'Tint') return run('set_overlay_style', { tint: !tint });
     if (name === 'Fine-Tune') return run('refine_icp');
+    if (name === 'Save Session') {
+      frame.fail('');
+      void saveSession().catch(fail);
+      return;
+    }
+    if (name === 'Import Session') {
+      frame.fail('');
+      sessionInput.click();
+      return;
+    }
     if (name === 'Undo' || name === 'Redo') return run(name.toLowerCase());
     if (name === 'spot') return run('select_landmark', { id: id === chosen ? null : id });
     if (name === 'remove') return run('remove_landmark', { id });
@@ -532,7 +579,10 @@ export function mountMerge(root: HTMLElement, host: ToolHost): Page {
       }
       return true;
     },
-    saves: () => [{ name: 'Merged Splat', make: judged.transform ? save : null, splat: true }],
+    saves: () => [
+      { name: 'Merged Splat', make: judged.transform ? save : null, splat: true },
+      { name: 'Alignment Session', make: step().second ? () => makeSessionFile() : null }
+    ],
     unmount() {
       gone = true;
       removeEventListener('keydown', onKey);

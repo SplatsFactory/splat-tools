@@ -84,6 +84,34 @@ describe('Merge', () => {
     expect(session).toMatchObject({ schemaVersion: 2, activeTransform: 'refined', privacy: { localOnly: true } });
     expect(importSession(session)).toEqual({ spots: step.spots, tuned: knownSourceToTarget });
     expect(() => importSession({ schemaVersion: 2 })).toThrow('Not a merge session');
+    expect(() => importSession(null)).toThrow('Not a merge session');
+    expect(() => importSession('invalid')).toThrow('Not a merge session');
+    expect(() => importSession({ hello: 'world' })).toThrow('Not a merge session');
+  });
+
+  it('migrates legacy v1 sessions and preserves spots', () => {
+    const { landmarks, knownSourceToTarget } = createSyntheticAlignmentPair(1);
+    const v1 = {
+      version: 1,
+      mode: 'overlap',
+      target: { fileType: 'PLY' },
+      source: { fileType: 'PLY' },
+      landmarks: landmarks.map(({ target, source }, i) => ({
+        id: `P${i + 1}`,
+        kind: 'match',
+        target,
+        source,
+        enabled: true,
+        quality: 'good'
+      })),
+      transform: knownSourceToTarget,
+      rmse: 0.001,
+      warnings: []
+    };
+    const imported = importSession(JSON.parse(JSON.stringify(v1)));
+    expect(imported.spots).toEqual(landmarks.map(({ target, source }, i) => ({ id: String(i + 1), target, source })));
+    expect(imported.tuned).toBeNull();
+    expect(judge({ ...EMPTY, second, ...imported }).transform).toBeTruthy();
   });
 
   it('merges in pieces to the same file as in one go, with all color data', async () => {

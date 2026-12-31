@@ -25,6 +25,7 @@ export function pageCommands(host: ToolHost, toolId: string, commands: Readonly<
   );
   return {
     unregister: host.registerToolCommands(toolId, registry),
+    call: (name: string, args: Args = {}): Promise<unknown> => registry.run(name, args),
     run: (name: string, args: Args = {}): void => void registry.run(name, args).catch(fail)
   };
 }
