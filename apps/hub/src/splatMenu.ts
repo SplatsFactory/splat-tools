@@ -127,6 +127,9 @@ export function mountSplatMenu(hub: Hub, opener: HTMLButtonElement, input: HTMLI
       splat.turn = turn;
       splat.work.solids = new History<SolidState>({ ...state, entries: [], water: [] });
       splat.work.solids.push({ ...state, water });
+    } else if (hub.route === 'merge' && window.splatTools?.merge) {
+      await window.splatTools.merge.run('import_session', { session: data });
+      return;
     } else throw new Error(`${file.name} is not a camera path or collision file: ${(data as { track?: unknown }).track ? path.errors[0] : solids.errors[0]}`);
     hub.restart();
   }

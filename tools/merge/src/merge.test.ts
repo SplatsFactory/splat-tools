@@ -77,13 +77,71 @@ describe('Merge', () => {
     expect(say(line)).toBe('The spots are in one line. Click one beside it');
   });
 
-  it('writes a session and reads it back', () => {
+  it('writes a session and reads it back, checking mismatches and rejecting non-merge v1 files', () => {
     const { landmarks, knownSourceToTarget } = createSyntheticAlignmentPair(1);
+    const first = new File(['abc'], 'first.ply');
     const step = { ...EMPTY, second, spots: landmarks.map(({ target, source }, i) => ({ id: String(i + 1), target, source })), tuned: knownSourceToTarget };
-    const session = JSON.parse(JSON.stringify(exportSession(step, null)));
+    const session = JSON.parse(JSON.stringify(exportSession(step, first)));
     expect(session).toMatchObject({ schemaVersion: 2, activeTransform: 'refined', privacy: { localOnly: true } });
-    expect(importSession(session)).toEqual({ spots: step.spots, tuned: knownSourceToTarget });
+    expect(importSession(session, { first, second })).toEqual({ spots: step.spots, tuned: knownSourceToTarget, mismatch: false });
+    expect(importSession(session, { first: new File(['different-size'], 'other.ply'), second })).toMatchObject({ mismatch: true });
+
+    // Undo / Redo across an imported session
+    const { steps } = startMerge({ ...EMPTY, second });
+    const imported = importSession(session, { first, second });
+    steps.push({ ...steps.current, spots: imported.spots, tuned: imported.tuned });
+    expect(steps.current.spots).toHaveLength(4);
+    steps.undo();
+    expect(steps.current.spots).toHaveLength(0);
+    steps.redo();
+    expect(steps.current.spots).toHaveLength(4);
+
+    // Valid v2 session with 0 spots and disabled/one-sided landmarks
+    const emptySession = JSON.parse(JSON.stringify(exportSession({ ...EMPTY, second }, first)));
+    expect(importSession(emptySession, { first, second })).toEqual({ spots: [], tuned: null, mismatch: false });
+    const mixedSession = {
+      ...emptySession,
+      landmarks: [
+        { id: '1', kind: 'match', target: [1, 2, 3], enabled: true, quality: 'unset' },
+        { id: '2', kind: 'match', target: [4, 5, 6], source: [7, 8, 9], enabled: false, quality: 'good' }
+      ]
+    };
+    expect(importSession(mixedSession)).toEqual({ spots: [{ id: '1', target: [1, 2, 3], source: undefined }], tuned: null, mismatch: false });
+
+    // Rejects invalid files, flight/collider v1 files without landmarks, and non-ply-native frames
     expect(() => importSession({ schemaVersion: 2 })).toThrow('Not a merge session');
+    expect(() => importSession(null)).toThrow('Not a merge session');
+    expect(() => importSession('invalid')).toThrow('Not a merge session');
+    expect(() => importSession({ hello: 'world' })).toThrow('Not a merge session');
+    expect(() => importSession({ version: 1, track: { waypoints: [] } })).toThrow('Not a merge session');
+    expect(() => importSession({ version: 1, colliders: [] })).toThrow('Not a merge session');
+    expect(() => importSession({ ...session, coordinateFrame: 'flight-y-up' })).toThrow('Not a merge session');
+  });
+
+  it('migrates legacy v1 sessions and preserves spots', () => {
+    const { landmarks, knownSourceToTarget } = createSyntheticAlignmentPair(1);
+    const v1 = {
+      version: 1,
+      mode: 'overlap',
+      target: { fileType: 'PLY' },
+      source: { fileType: 'PLY' },
+      landmarks: landmarks.map(({ target, source }, i) => ({
+        id: `P${i + 1}`,
+        kind: 'match',
+        target,
+        source,
+        enabled: true,
+        quality: 'good'
+      })),
+      transform: knownSourceToTarget,
+      rmse: 0.001,
+      warnings: []
+    };
+    const imported = importSession(JSON.parse(JSON.stringify(v1)));
+    expect(imported.spots).toEqual(landmarks.map(({ target, source }, i) => ({ id: String(i + 1), target, source })));
+    expect(imported.tuned).toBeNull();
+    expect(imported.mismatch).toBe(false);
+    expect(judge({ ...EMPTY, second, ...imported }).transform).toBeTruthy();
   });
 
   it('merges in pieces to the same file as in one go, with all color data', async () => {
