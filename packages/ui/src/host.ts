@@ -39,6 +39,16 @@ export interface OpenSplat {
       /** The marked water that ran. */
       readonly which: string | null;
     };
+    /** Local experiment. Its two ends refer to the terrain in this orientation only. */
+    rain?: {
+      turn: Quat4;
+      mmPerHour: number;
+      minutes: number;
+      meters: number;
+      speed: number;
+      culvert?: readonly [number, number];
+      blocked: boolean;
+    };
     sky?: {
       config: FixSkyConfigV1;
       /** Once the sky is in the splat: the splat without it. */

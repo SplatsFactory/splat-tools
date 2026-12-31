@@ -46,8 +46,10 @@ import { customWaterSetup } from '../../play/src/modes/water/waterScenes';
 import { isTurned } from '../../play/src/splat/openSplat';
 import type { PackedSplatCap } from '../../play/src/splat/packed';
 import { SplatView } from '../../play/src/splat/SplatView';
-import { commit, showOpen, type Shown } from '../../play/src/splat/work';
+import { commit, heartOf, showOpen, type Shown } from '../../play/src/splat/work';
 import { Marks, MARKS, marksOf, type Mark } from './marks';
+import { Rain, RainTint, RAIN_BAR, RAIN_PANEL, SPEEDS } from './rain';
+import { rainGrid } from './runoff';
 import { Running } from './running';
 import './water.css';
 
@@ -63,6 +65,7 @@ const HINTS: Partial<Record<Mark, string>> = {
 };
 
 const PANEL =
+  row('Water', 'Rain') + RAIN_PANEL +
   `<div data-for="run">` +
   section('Water', slider('level', 'Level', 0, 1, 'any'), slider('sun', 'Sun', ...SUN, 1), row('Edit Water')) +
   section('Throw In', row(...Object.keys(BALLS)), row('Stir')) +
@@ -99,8 +102,9 @@ const breathe = () => new Promise((done) => setTimeout(done, 30));
 /** Real water in the open splat. Runs it, and lets people mark where it is. */
 export function mountWater(root: HTMLElement, host: ToolHost): Page {
   const splat = host.splat!;
-  const frame = new Frame(root, { panel: PANEL, bar: row('Pause', 'Reset'), view: '<canvas class="wt-marks"></canvas>' }, { press, slide });
-  const view = new SplatView(frame.stage, frame.view, frame.canvas, { splatsOnly: true });
+  const frame = new Frame(root, { panel: PANEL, bar: row('Pause', 'Reset') + RAIN_BAR, view: '<canvas class="wt-marks"></canvas>' }, { press, slide });
+  const tint = new RainTint();
+  const view = new SplatView(frame.stage, frame.view, frame.canvas, { splatsOnly: true, shading: tint });
   view.onDeviceLost = () => {
     if (gone) return;
     turns++;
@@ -115,7 +119,10 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
   let turns = 0;
   let editing = false;
   let running: Running | null = null;
-  /** The splat with its water still in it. Only loaded for editing. */
+  let rain: Rain | null = null;
+  let beforeRain: Look | null = null;
+  const sheet = frame.get<HTMLCanvasElement>('.wt-marks');
+  /** The original splat, shared by editing and rainfall. */
   let shown: Shown | null = null;
   /** A change still being made with a slider or a drag. Undo sees only the end of it. */
   let draft: SolidState | null = null;
@@ -178,7 +185,7 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
     refresh();
   }
 
-  const marks = new Marks(view, frame.view, frame.get<HTMLCanvasElement>('.wt-marks'), {
+  const marks = new Marks(view, frame.view, sheet, {
     addWater(ray) {
       const { cloud, shape } = need();
       const [from, toward] = [ray.origin.toArray(), ray.direction.toArray()];
@@ -204,6 +211,7 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
   });
   view.onDrawn = () => {
     marks.paint();
+    rain?.paint(sheet);
     if (running && performance.now() - told > 250) status();
   };
 
@@ -219,14 +227,23 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
 
   function refresh(): void {
     if (gone) return;
-    frame.show('[data-for=run]', !editing);
+    frame.show('.ui-row:has(> [data-action=Rain])', !editing);
+    frame.show('[data-for=run]', !editing && !rain);
     frame.show('[data-for=edit]', editing);
-    for (const name of [...Object.keys(BALLS), 'Stir', 'Pause', 'Reset']) frame.enable(name, running !== null);
+    frame.show('[data-for=rain]', !!rain);
+    frame.show('.wt-speed', !!rain);
+    frame.choose(['Water', 'Rain'], rain ? 'Rain' : 'Water');
+    frame.enable('Rain', !busy);
+    frame.enable('Water', !busy);
+    for (const name of [...Object.keys(BALLS), 'Stir']) frame.enable(name, running !== null);
+    for (const name of ['Pause', 'Reset']) frame.enable(name, !!running || !!rain);
     for (const key of ['level', 'sun']) frame.get<HTMLInputElement>(`[data-key=${key}]`).disabled = !running;
-    frame.rename('Pause', running?.paused ? 'Resume' : 'Pause');
+    if (rain?.marking) frame.enable('Pause', false);
+    frame.rename('Pause', (rain ?? running)?.paused ? 'Resume' : 'Pause');
     frame.press('Stir', running?.stirring ?? false);
     marks.sync(editing && shown ? { bodies: own(), selected: body(), mark, adding, extent: shown.shape } : null);
-    if (editing) refreshEdit();
+    if (rain) rain.refresh();
+    else if (editing) refreshEdit();
     else refreshRun();
     view.wake();
   }
@@ -321,6 +338,8 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
     const look = lookNow();
     running?.stop();
     running = null;
+    rain?.stop();
+    rain = null;
     return look;
   }
 
@@ -389,6 +408,30 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
     if (!gone && mine === turns) say('');
   }
 
+  async function startRain(): Promise<void> {
+    if (rain) return;
+    const mine = ++turns;
+    say('Reading terrain…');
+    await ready;
+    const next = shown ?? (await showOpen(splat));
+    await breathe();
+    if (gone || mine !== turns) return;
+    // Measure before replacing running water: a failed terrain read leaves the current view intact.
+    const grid = rainGrid(next.cloud, next.shape);
+    shown = next;
+    beforeRain = stop();
+    editing = adding = false;
+    draft = null;
+    busy = note = '';
+    const { middle, reach } = heartOf(next);
+    const [x, y, z] = middle;
+    const span = Math.min(next.shape.long, Math.max(next.shape.long * 0.4, reach * 2.8));
+    view.open(next, { eye: [x, y + span * 0.79, z + span * 0.61], target: middle });
+    placed = true;
+    rain = new Rain(view, frame, next, grid, tint, (cell) => run('markEnd', { cell }));
+    refresh();
+  }
+
   async function edit(): Promise<void> {
     if (editing) return;
     const mine = ++turns;
@@ -406,6 +449,10 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
     say('');
   }
 
+  const needRain = (): Rain => {
+    if (!rain) throw new Error('Select Rain first');
+    return rain;
+  };
   const needRunning = (): Running => {
     if (!running) throw new Error('The water is not running');
     return running;
@@ -423,18 +470,60 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
         run: () => ({
           editing,
           running: running !== null,
-          paused: running?.paused ?? false,
+          paused: (rain ?? running)?.paused ?? false,
+          rain: rain?.state() ?? null,
           depth: running?.depth ?? null,
           depths: running?.depths ?? null,
           sun: running?.sun ?? null,
           quality: running?.quality ?? null,
           balls: running?.balls ?? 0,
-          status: running?.status() ?? '',
+          status: rain ? frame.get('[data-status]').textContent : running?.status() ?? '',
           selected: body()?.id ?? null,
           water: structuredClone(own())
         })
       },
       measure: { about: 'Reads the running water back from the graphics card', readOnly: true, run: () => needRunning().measure() },
+      rain: { about: 'Start rainfall on the open splat', run: startRain },
+      setRain: {
+        about: 'Set the storm and playback. Changing rate, duration or assumed length starts a new storm',
+        schema: {
+          type: 'object',
+          properties: {
+            mmPerHour: { type: 'number', minimum: 0, maximum: 200 },
+            minutes: { type: 'number', minimum: 5, maximum: 360 },
+            meters: { type: 'number', minimum: LENGTH.min, maximum: LENGTH.max },
+            speed: { type: 'number', enum: SPEEDS },
+            blocked: { type: 'boolean' }, paused: { type: 'boolean' }
+          }
+        },
+        run: (a) => {
+          needRain().configure(a);
+          refresh();
+        }
+      },
+      markEnds: {
+        about: 'Start or cancel picking two ends of a culvert',
+        run: () => {
+          const r = needRain();
+          r.mark(!r.marking);
+          refresh();
+        }
+      },
+      markEnd: {
+        about: 'Pick one end by terrain cell, counted across each row from the minimum x and z',
+        schema: { type: 'object', properties: { cell: { type: 'integer', minimum: 0 } }, required: ['cell'] },
+        run: (a) => {
+          needRain().end(finite(a.cell, 'ground cell', 0));
+          refresh();
+        }
+      },
+      clearCulvert: {
+        about: 'Remove the culvert and replay from the start',
+        run: () => {
+          needRain().crossing();
+          refresh();
+        }
+      },
       setRunning: {
         about: 'Level, sun and pause of the running water. Depth is over the floor, in the units of the splat',
         schema: {
@@ -471,8 +560,12 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
         refresh();
       }),
       reset: {
-        about: 'Starts the running water over, without balls',
+        about: 'Restart the current storm or start water over without balls',
         run: () => {
+          if (rain) {
+            rain.reset();
+            return refresh();
+          }
           const it = needRunning();
           it.startOver();
           if (splat.work.water?.changed) keep(true, overFloor(it.depth));
@@ -480,7 +573,7 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
         }
       },
       edit: { about: 'Shows the splat as it was, to mark where its water is', run: edit },
-      run: { about: 'Runs the water that was marked', run: () => start(editing ? view.look() : null) },
+      run: { about: 'Runs the water that was marked', run: () => start(rain ? beforeRain : editing ? view.look() : null) },
       addWater: {
         about: 'Finds the water around a point on it, or starts a round pool where there is none',
         schema: { type: 'object', properties: { at: point }, required: ['at'] },
@@ -657,6 +750,18 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
   }
 
   function press(name: string): void {
+    if (name === 'Rain') return run('rain');
+    if (name === 'Water') {
+      if (rain) run('run');
+      return;
+    }
+    if (rain) {
+      if (name === 'Pause') return run('setRain', { paused: !rain.paused });
+      if (name === 'Mark Ends') return run('markEnds');
+      if (name === 'Clear') return run('clearCulvert');
+      if (name === 'Open' || name === 'Blocked') return run('setRain', { blocked: name === 'Blocked' });
+      if (name.endsWith('×')) return run('setRain', { speed: Number(name.slice(0, -1)) });
+    }
     if (name in BALLS) return run('throwIn', { ball: BALLS[name as keyof typeof BALLS] });
     const quality = pressedQuality(name);
     if (quality) return run('setQuality', { quality });
@@ -696,6 +801,11 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
   }
 
   function slide(key: string, value: number, done: boolean): void {
+    if (rain) {
+      const n = rain.slide(key, value);
+      if (done) run('setRain', { [key]: n });
+      return;
+    }
     if (key === 'sun') return run('setRunning', { sun: value });
     if (key === 'level' && running) {
       running.depth = value;
@@ -748,7 +858,8 @@ export function mountWater(root: HTMLElement, host: ToolHost): Page {
       turns++;
       commands.unregister();
       removeEventListener('keydown', onKey);
-      running?.stop();
+      stop();
+      tint.dispose();
       marks.dispose();
       void ready.then(() => view.dispose(), () => {});
       root.replaceChildren();

@@ -131,6 +131,23 @@ try:
         filled()
         run('water', 'setRunning', sun=35)
         left = run('water', 'getState')
+        click('Rain')
+        wait_for("document.querySelector('[data-status]').textContent.includes('Raining')")
+        run('water', 'setRain', mmPerHour=60, minutes=5, speed=900, paused=True)
+        run('water', 'reset')
+        if run('water', 'getState')['rain']['seconds'] != 0:
+            raise RuntimeError('Paused storm did not reset')
+        click('Resume')
+        wait_for("document.querySelector('[data-status]').textContent.includes('Draining')")
+        click('Pause')
+        rain = run('water', 'getState')['rain']
+        expected = rain['cells'] * rain['cellMeters'] ** 2 * .005  # 60 mm/h for five minutes
+        if (rain['raining'] or rain['seconds'] < 300 or abs(rain['rainM3'] - expected) > 1e-6
+                or abs(rain['storedM3'] + rain['drainedM3'] - expected) > 1e-6):
+            raise RuntimeError('Wrong storm balance: ' + json.dumps(rain))
+        print('Rain stopped, runoff accounted for', flush=True)
+        click('Water', '.ui-rail')
+        filled()
         go('camera')
         filled()
         shown = run('camera', 'getState')['water']
