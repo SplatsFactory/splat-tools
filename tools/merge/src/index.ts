@@ -1,4 +1,4 @@
-import type { Vec3 } from '@splat-tools/contracts';
+import { serializeAlignmentSession, type AlignmentSessionV2, type Vec3 } from '@splat-tools/contracts';
 import { applySim3, createSyntheticAlignmentPair, createSyntheticStitchPair, fineTune, invertSim3, isOutdoors, turnPoint, type Spot } from '@splat-tools/io';
 import {
   button,
@@ -437,9 +437,12 @@ export function mountMerge(root: HTMLElement, host: ToolHost): Page {
       import_session: {
         about: 'Takes the spots and the fit from data that export_session made',
         schema: { type: 'object', properties: { session: { type: 'object' } }, required: ['session'] },
-        run: then(({ session }) => {
-          if (!step().second) throw new Error('Open a second splat first.');
-          return change(importSession(typeof session === 'string' ? JSON.parse(session) : session));
+        run: then(async ({ session }) => {
+          const second = step().second;
+          if (!second) throw new Error('Open a second splat first.');
+          const imported = importSession(typeof session === 'string' ? JSON.parse(session) : session, { first: splat?.file ?? null, second });
+          await change({ spots: imported.spots, tuned: imported.tuned });
+          if (imported.mismatch) say('Session file sizes differ from the open splats — check the spots');
         })
       }
     },
@@ -453,16 +456,17 @@ export function mountMerge(root: HTMLElement, host: ToolHost): Page {
 
   const sessionFileName = (): string => {
     const base = splat?.file ? stem(splat.file.name) : splat?.name ? stem(splat.name).toLowerCase().replace(/[^a-z0-9]+/g, '-') : 'splat';
-    return `${base}-alignment-session.json`;
+    return `${base}.merge.json`;
   };
 
-  const makeSessionFile = (data: unknown = exportSession(step(), splat?.file ?? null)): File => {
+  const makeSessionFile = (data: AlignmentSessionV2 = exportSession(step(), splat?.file ?? null)): File => {
     if (!step().second) throw new Error('Open a second splat first.');
-    return new File([JSON.stringify(data, null, 2)], sessionFileName(), { type: 'application/json' });
+    return new File([serializeAlignmentSession(data)], sessionFileName(), { type: 'application/json' });
   };
 
   async function saveSession(): Promise<void> {
-    const data = await commands.call('export_session');
+    const data = (await commands.call('export_session')) as AlignmentSessionV2;
+    if (gone || !step().second) return;
     const file = makeSessionFile(data);
     const url = URL.createObjectURL(file);
     const a = document.createElement('a');
@@ -487,10 +491,13 @@ export function mountMerge(root: HTMLElement, host: ToolHost): Page {
     const file = sessionInput.files?.[0];
     sessionInput.value = '';
     if (!file) return;
+    const currentSecond = step().second;
     try {
       const parsed: unknown = JSON.parse(await file.text());
+      if (gone || step().second !== currentSecond) return;
       run('import_session', { session: parsed });
     } catch (error) {
+      if (gone || step().second !== currentSecond) return;
       fail(error instanceof SyntaxError ? `Not a merge session: ${error.message}` : error);
     }
   });

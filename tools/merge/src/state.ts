@@ -85,13 +85,28 @@ export function exportSession(step: MergeStep, first: File | null): AlignmentSes
   });
 }
 
+export interface ImportedSession extends Pick<MergeStep, 'spots' | 'tuned'> {
+  readonly mismatch: boolean;
+}
+
 /** The spots and the fit from a session, also from one of the page before this one. */
-export function importSession(data: unknown): Pick<MergeStep, 'spots' | 'tuned'> {
-  const read = (data as { version?: unknown } | null)?.version === 1 ? migrateAlignmentSessionV1(data) : validateAlignmentSession(data);
+export function importSession(data: unknown, open?: { first?: File | null; second?: File | null }): ImportedSession {
+  const isV1 =
+    Boolean(data) &&
+    typeof data === 'object' &&
+    (data as { version?: unknown }).version === 1 &&
+    Array.isArray((data as { landmarks?: unknown }).landmarks);
+  const read = isV1 ? migrateAlignmentSessionV1(data) : validateAlignmentSession(data);
   if (!read.ok) throw new Error(`Not a merge session: ${read.errors[0]}`);
-  const { landmarks, activeTransform, refinedTransform } = read.value;
+  if (read.value.coordinateFrame !== 'ply-native') {
+    throw new Error(`Not a merge session: unsupported coordinate frame ${read.value.coordinateFrame}`);
+  }
+  const { landmarks, activeTransform, refinedTransform, target, source } = read.value;
+  const targetDiffers = typeof target.fileSizeBytes === 'number' && typeof open?.first?.size === 'number' && target.fileSizeBytes !== open.first.size;
+  const sourceDiffers = typeof source.fileSizeBytes === 'number' && typeof open?.second?.size === 'number' && source.fileSizeBytes !== open.second.size;
   return {
-    spots: landmarks.filter((l) => l.enabled && (l.target || l.source)).map(({ target, source }, i) => ({ id: String(i + 1), target, source })),
-    tuned: (activeTransform === 'refined' && refinedTransform) || null
+    spots: landmarks.filter((l) => l.enabled && (l.target || l.source)).map(({ target: t, source: s }, i) => ({ id: String(i + 1), target: t, source: s })),
+    tuned: (activeTransform === 'refined' && refinedTransform) || null,
+    mismatch: targetDiffers || sourceDiffers
   };
 }
