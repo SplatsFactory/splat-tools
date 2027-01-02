@@ -216,7 +216,7 @@ function renderHome(): void {
   ).join('');
   const sites = SITES.map((s) => `<a href="https://${s}" target="_blank" rel="noreferrer">${s}<span aria-hidden="true">↗</span></a>`).join('');
   stage.innerHTML =
-    `<section class="hub-home"><div class="hero"><div><h1>Splat Tools</h1><p>Files stay in this browser.</p></div><label class="drop" for="splat-file"><strong>Open Splat</strong>or drop one anywhere <code>.ply</code><code>.splat</code></label></div>` +
+    `<section class="hub-home"><div class="hero"><div><h1>Splat Tools</h1><p>Nothing is uploaded.</p></div><label class="drop" for="splat-file"><strong>Open Splat</strong>or drop one anywhere <code>.ply</code><code>.splat</code></label></div>` +
     `<div class="tool-cards">${cards}</div><nav class="net-links" aria-label="Monroe network">${sites}</nav></section>`;
 }
 
